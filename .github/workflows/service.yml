@@ -43,6 +43,8 @@ jobs:
           tags: ${{ steps.image.outputs.name }}
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
 
+      # An operating system without support gets no fixes, so the rule on fixable
+      # problems would let it through. TRIVY_EXIT_ON_EOL refuses it.
       - name: Look for critical vulnerabilities that have a fix
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -52,6 +54,8 @@ jobs:
           severity: CRITICAL
           ignore-unfixed: true
           exit-code: "1"
+        env:
+          TRIVY_EXIT_ON_EOL: "1"
 
       - name: Sign in to the image registry
         if: github.ref == 'refs/heads/main'
