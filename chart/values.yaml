@@ -1,0 +1,21 @@
+# A service sets these in its own deploy/values.yaml.
+
+# Required. Also the address: http://<name>.localhost:8080
+name: ""
+image:
+  repository: "" # required
+  tag: "" # required, written by the release workflow
+
+port: 8000
+replicas: 2
+
+# Read-only pages that a gradual rollout may request. Used from stage 3.
+probePaths: ["/"]
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
