@@ -9,7 +9,7 @@ import (
 	"github.com/tonyadhikary/launchpad/internal/run"
 )
 
-const Version = "0.1.0"
+const Version = "0.1.1"
 
 // NewRoot builds the launchpad command. Tests pass a fake runner.
 func NewRoot(r run.Runner, in io.Reader, out io.Writer) *cobra.Command {
