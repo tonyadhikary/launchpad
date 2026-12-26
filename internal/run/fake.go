@@ -1,0 +1,17 @@
+package run
+
+import "context"
+
+// Fake records calls instead of running programs. Tests use it.
+type Fake struct {
+	Calls []Cmd
+	Reply func(Cmd) (string, error) // nil means every call succeeds with no output
+}
+
+func (f *Fake) Run(_ context.Context, c Cmd) (string, error) {
+	f.Calls = append(f.Calls, c)
+	if f.Reply == nil {
+		return "", nil
+	}
+	return f.Reply(c)
+}
