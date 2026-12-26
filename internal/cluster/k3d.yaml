@@ -1,0 +1,13 @@
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: launchpad
+servers: 1
+agents: 0
+image: rancher/k3s:v1.37.4-k3s1
+kubeAPI:
+  hostIP: "127.0.0.1"
+  hostPort: "6550"
+ports:
+  - port: 127.0.0.1:8080:80
+    nodeFilters: [loadbalancer]
