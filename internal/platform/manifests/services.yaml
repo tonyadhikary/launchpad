@@ -1,0 +1,41 @@
+# Runs every service listed in the launchpad-state repository.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: services
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - git:
+        repoURL: https://github.com/OWNER/launchpad-state.git
+        revision: main
+        requeueAfterSeconds: 30
+        files:
+          - path: services/*.yaml
+  template:
+    metadata:
+      name: "{{ .name }}"
+    spec:
+      project: default
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: services
+      sources:
+        # A tagged version, so that editing the chart cannot change running services by accident.
+        - repoURL: https://github.com/OWNER/launchpad.git
+          targetRevision: v0.1.0
+          path: chart
+          helm:
+            valueFiles:
+              - $values/deploy/values.yaml
+        - repoURL: "{{ .repo }}"
+          targetRevision: main
+          ref: values
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        retry:
+          limit: 5
