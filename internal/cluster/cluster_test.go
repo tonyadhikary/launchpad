@@ -154,7 +154,7 @@ func TestEnsureMissing(t *testing.T) {
 	if line(last) != "k3d cluster create --config -" {
 		t.Errorf("last call was %q", line(last))
 	}
-	for _, want := range []string{"rancher/k3s:v1.37.4-k3s1", "127.0.0.1:8080:80"} {
+	for _, want := range []string{"rancher/k3s:v1.37.4-k3s1", "127.0.0.1:8080:80", "switchCurrentContext: false"} {
 		if !strings.Contains(last.Stdin, want) {
 			t.Errorf("cluster settings lack %q", want)
 		}

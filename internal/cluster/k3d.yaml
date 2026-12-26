@@ -11,3 +11,7 @@ kubeAPI:
 ports:
   - port: 127.0.0.1:8080:80
     nodeFilters: [loadbalancer]
+options:
+  kubeconfig:
+    updateDefaultKubeconfig: true
+    switchCurrentContext: false # every call names its cluster, so leave the user's choice alone
