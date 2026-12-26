@@ -46,25 +46,14 @@ func (p Platform) StorePackageToken(ctx context.Context, login, token string) er
 	if err != nil {
 		return err
 	}
-	list, err := json.Marshal(object{
+	err = p.apply(ctx, namespace(servicesNamespace), object{
 		"apiVersion": "v1",
-		"kind":       "List",
-		"items": []object{
-			{"apiVersion": "v1", "kind": "Namespace", "metadata": object{"name": servicesNamespace}},
-			{
-				"apiVersion": "v1",
-				"kind":       "Secret",
-				"type":       "kubernetes.io/dockerconfigjson",
-				"metadata":   object{"name": packageSecret, "namespace": servicesNamespace},
-				"stringData": object{".dockerconfigjson": string(auth)},
-			},
-		},
+		"kind":       "Secret",
+		"type":       "kubernetes.io/dockerconfigjson",
+		"metadata":   object{"name": packageSecret, "namespace": servicesNamespace},
+		"stringData": object{".dockerconfigjson": string(auth)},
 	})
 	if err != nil {
-		return err
-	}
-	// Server-side apply keeps kubectl from copying the token into an annotation.
-	if _, err := p.kubectl(ctx, string(list), "apply", "--server-side", "-f", "-"); err != nil {
 		return fmt.Errorf("storing the package token: %w", err)
 	}
 	return nil

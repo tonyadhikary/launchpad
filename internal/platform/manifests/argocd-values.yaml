@@ -1,0 +1,18 @@
+global:
+  domain: argocd.localhost
+configs:
+  params:
+    # Plain HTTP is enough: the cluster can only be reached from this computer.
+    server.insecure: true
+  cm:
+    # Look for new commits every minute.
+    timeout.reconciliation: 60s
+    timeout.reconciliation.jitter: 0s
+server:
+  ingress:
+    enabled: true
+    ingressClassName: traefik
+dex:
+  enabled: false
+notifications:
+  enabled: false

@@ -1,0 +1,69 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring
+  namespace: argocd
+spec:
+  project: default
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  source:
+    repoURL: https://prometheus-community.github.io/helm-charts
+    chart: kube-prometheus-stack
+    targetRevision: 96.11.0
+    helm:
+      releaseName: monitoring
+      valuesObject:
+        # Stage 2 turns alerts on.
+        alertmanager:
+          enabled: false
+        defaultRules:
+          create: false
+        # k3s does not expose these parts of Kubernetes.
+        kubeControllerManager:
+          enabled: false
+        kubeScheduler:
+          enabled: false
+        kubeProxy:
+          enabled: false
+        kubeEtcd:
+          enabled: false
+        prometheusOperator:
+          admissionWebhooks:
+            enabled: false
+          tls:
+            enabled: false
+        prometheus:
+          prometheusSpec:
+            retention: 2d
+            # Watch every service in the cluster, not only this chart's own.
+            serviceMonitorSelectorNilUsesHelmValues: false
+            ruleSelectorNilUsesHelmValues: false
+        grafana:
+          defaultDashboardsEnabled: false
+          admin:
+            existingSecret: grafana-admin
+          ingress:
+            enabled: true
+            ingressClassName: traefik
+            hosts: [grafana.localhost]
+          grafana.ini:
+            server:
+              root_url: http://grafana.localhost:8080
+            # Anyone who can reach Grafana may look, and only this computer can.
+            auth.anonymous:
+              enabled: true
+              org_role: Viewer
+            analytics:
+              reporting_enabled: false
+              check_for_updates: false
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+    retry:
+      limit: 5
