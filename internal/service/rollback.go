@@ -1,0 +1,139 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"time"
+
+	"github.com/tonyadhikary/launchpad/internal/github"
+	"github.com/tonyadhikary/launchpad/internal/platform"
+)
+
+// accepted drops the versions that were rolled back from. The versions come
+// oldest first, and one that appears again is one that was returned to.
+func accepted(versions []string) []string {
+	var kept []string
+	for _, v := range versions {
+		if i := slices.Index(kept, v); i >= 0 {
+			kept = kept[:i+1]
+		} else {
+			kept = append(kept, v)
+		}
+	}
+	return kept
+}
+
+// Previous is the version to go back to. It never returns to a version that
+// was itself rolled back from.
+func Previous(versions []string) (string, bool) {
+	kept := accepted(versions)
+	if len(kept) < 2 {
+		return "", false
+	}
+	return kept[len(kept)-2], true
+}
+
+// target chooses the version to go back to. Git does not know which versions
+// ever worked, but one that still runs did.
+func target(versions []string, now Status) (string, bool) {
+	kept := accepted(versions)
+	if len(kept) > 0 && slices.Contains(kept[:len(kept)-1], now.Running) {
+		return now.Running, true
+	}
+	returned := len(kept) > 0 && slices.Index(versions, now.Wanted) < len(versions)-1
+	if returned && now.Running != "" && now.Running != now.Wanted && !now.failing {
+		// An earlier rollback is still on its way.
+		return now.Wanted, true
+	}
+	return Previous(versions)
+}
+
+// Rollback goes back one version through Git, and waits until it runs.
+func (m Manager) Rollback(ctx context.Context, name string) (from, to string, err error) {
+	again := "launchpad rollback " + name
+	if err := m.Platform.Ready(ctx); err != nil {
+		return "", "", err
+	}
+	if _, there, err := m.registered(ctx, name); err != nil {
+		return "", "", err
+	} else if !there {
+		return "", "", unknown(name)
+	}
+	file, err := m.GitHub.ReadFile(ctx, name, valuesFile)
+	if err != nil {
+		return "", "", step("reading the current version", again, err)
+	}
+	if from, err = github.Tag(file.Text); err != nil {
+		return "", "", err
+	}
+	versions, err := m.GitHub.Versions(ctx, name)
+	if err != nil {
+		return "", "", step("reading the earlier versions", again, err)
+	}
+	pods, err := m.pods(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	now := describe(name, from, pods[name], func() string { return "" })
+	to, ok := target(versions, now)
+	if !ok {
+		return from, "", fmt.Errorf("there is no earlier version of %s to go back to", name)
+	}
+	if to != from {
+		text, err := withTag(file.Text, to)
+		if err != nil {
+			return from, "", err
+		}
+		err = m.GitHub.WriteFile(ctx, name, valuesFile, "Roll back to "+to[:min(7, len(to))], text, file.SHA)
+		if errors.Is(err, github.ErrConflict) {
+			return from, "", errors.New("a new release arrived, nothing was changed. Look at launchpad status " + name + " first")
+		}
+		if err != nil {
+			return from, "", step("writing the version to Git", again, err)
+		}
+	}
+	return from, to, m.waitFor(ctx, name, to)
+}
+
+// waitFor waits until every copy runs the version.
+func (m Manager) waitFor(ctx context.Context, name, version string) error {
+	// Without this, Argo CD notices the change by itself within two minutes.
+	_ = m.Platform.RefreshApp(ctx, name)
+	problem := ""
+	err := platform.Wait(ctx, limits.live, every, func(ctx context.Context) bool {
+		pods, err := m.pods(ctx)
+		if err != nil {
+			if ctx.Err() == nil {
+				problem = err.Error()
+			}
+			return false
+		}
+		s := describe(name, version, pods[name], func() string { return m.whyNoImage(ctx) })
+		problem = s.Problem
+		return s.Healthy
+	})
+	if errors.Is(err, platform.ErrWaited) {
+		return fmt.Errorf("Git now names %s, but after %s it does not run: %s.\nTo go back further, run launchpad rollback %s again",
+			version[:min(7, len(version))], limits.live.Round(time.Second), problem, name)
+	}
+	return err
+}
+
+var tagLine = regexp.MustCompile(`(?m)^([ \t]+tag:[ \t]*)("[^"\n]*"|'[^'\n]*'|[^\s#]+)`)
+
+// withTag changes the version and leaves the rest as its owner wrote it.
+func withTag(text, version string) (string, error) {
+	// Without quotes, a version made of digits would be read as a number.
+	for _, v := range []string{version, `"` + version + `"`} {
+		changed := tagLine.ReplaceAllString(text, "${1}"+v)
+		if len(tagLine.FindAllString(text, -1)) == 1 {
+			if got, err := github.Tag(changed); err == nil && got == version {
+				return changed, nil
+			}
+		}
+	}
+	return "", errors.New("the line with image.tag was not found in " + valuesFile + ". Change it by hand to " + version)
+}

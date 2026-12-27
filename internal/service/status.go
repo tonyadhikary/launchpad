@@ -19,6 +19,8 @@ type Status struct {
 	Name, Running, Wanted string // full versions, "" when there is none
 	Healthy               bool   // Wanted runs, and nothing else does
 	Problem               string // why not
+
+	failing bool // Wanted was tried and does not work, rather than being on its way
 }
 
 // pod is one copy of a service.
@@ -95,6 +97,7 @@ func describe(name, wanted string, pods []pod, whyNoImage func() string) Status 
 			continue
 		}
 		s.Problem = p.problem
+		s.failing = p.problem != "" || p.noImage
 		if p.noImage {
 			s.Problem = whyNoImage()
 		}
