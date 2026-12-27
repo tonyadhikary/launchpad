@@ -1,0 +1,130 @@
+{{- $prometheus := "http://monitoring-kube-prometheus-prometheus.monitoring:9090" }}
+{{- $hash := "{{args.hash}}" }}
+{{- $new := printf "service=%q,rollouts_pod_template_hash=%q" .Values.name $hash }}
+# The checks of each step: one minute, a look every 15 seconds. The second
+# failure of a check undoes the release. A query without an answer is no failure:
+# the release waits at its step until there are measurements.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: {{ .Values.name }}
+  labels:
+    app.kubernetes.io/name: {{ .Values.name }}
+spec:
+  args:
+    - name: hash
+  metrics:
+    - name: failures
+      initialDelay: 15s
+      interval: 15s
+      count: 4
+      failureLimit: 1
+      consecutiveErrorLimit: 100000
+      successCondition: result[0] <= {{ .Values.release.maxFailures }}
+      provider:
+        prometheus:
+          address: {{ $prometheus }}
+          # "> 0" leaves no answer without requests. 0 divided by 0 would count as a failure.
+          query: |
+            (sum(rate(http_requests_total{ {{- $new }},status=~"5.."}[30s])) or vector(0))
+              / (sum(rate(http_requests_total{ {{- $new }}}[30s])) > 0)
+    - name: slowness
+      initialDelay: 15s
+      interval: 15s
+      count: 4
+      failureLimit: 1
+      consecutiveErrorLimit: 100000
+      successCondition: result[0] <= {{ .Values.release.maxSeconds }}
+      provider:
+        prometheus:
+          address: {{ $prometheus }}
+          # The time in which 95% of the requests were answered.
+          query: |
+            histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{ {{- $new }}}[30s])))
+              and on () (sum(rate(http_requests_total{ {{- $new }}}[30s])) > 0)
+---
+# Runs beside the steps, until the release has ended.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: {{ .Values.name }}-running
+  labels:
+    app.kubernetes.io/name: {{ .Values.name }}
+spec:
+  args:
+    - name: hash
+    - name: old
+  # These two help. Whatever happens to them, they do not undo a release.
+  dryRun:
+    - metricName: traffic
+    - metricName: old-version
+  measurementRetention:
+    - metricName: traffic
+      limit: 2
+  metrics:
+    # A version that crashes reports no failed requests, so this is a check of its own.
+    - name: running
+      initialDelay: {{ .Values.release.startSeconds }}s
+      interval: 15s
+      failureLimit: 1
+      consecutiveErrorLimit: 100000
+      successCondition: result[0] >= 1
+      provider:
+        prometheus:
+          address: {{ $prometheus }}
+          query: sum(kube_replicaset_status_ready_replicas{namespace={{ .Release.Namespace | quote }},replicaset="{{ .Values.name }}-{{ $hash }}"})
+    # Looks up the old version for the message in Discord.
+    - name: old-version
+      count: 1
+      consecutiveErrorLimit: 100000
+      successCondition: "true"
+      provider:
+        web:
+          url: "{{ $prometheus }}/api/v1/query?query=app_info%7Bservice%3D%22{{ .Values.name }}%22%2Crollouts_pod_template_hash%3D%22{{ "{{args.old}}" }}%22%7D"
+          jsonPath: "{$.data.result[0].metric.version}"
+    # Steady requests to the new version, so that a quiet service can be judged.
+    - name: traffic
+      interval: 1s
+      failureLimit: -1
+      consecutiveErrorLimit: 100000
+      provider:
+        job:
+          spec:
+            backoffLimit: 0
+            activeDeadlineSeconds: 90
+            template:
+              spec:
+                restartPolicy: Never
+                automountServiceAccountToken: false
+                securityContext:
+                  runAsNonRoot: true
+                  runAsUser: 100
+                  seccompProfile:
+                    type: RuntimeDefault
+                containers:
+                  - name: traffic
+                    image: curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c
+                    command:
+                      - sh
+                      - -c
+                      - |
+                        end=$(( $(date +%s) + 55 ))
+                        while [ "$(date +%s)" -lt "$end" ]; do
+                          for path in "$@"; do
+                            curl -s -g -o /dev/null -m 5 "http://{{ .Values.name }}-canary$path"
+                            sleep 0.2
+                          done
+                        done
+                    args: {{ prepend .Values.probePaths "traffic" | toJson }}
+                    resources:
+                      requests:
+                        cpu: 10m
+                        memory: 8Mi
+                      limits:
+                        cpu: 50m
+                        memory: 32Mi
+                    securityContext:
+                      allowPrivilegeEscalation: false
+                      readOnlyRootFilesystem: true
+                      capabilities:
+                        drop: [ALL]

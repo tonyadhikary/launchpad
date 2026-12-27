@@ -1,13 +1,18 @@
+# Two services over the same copies. During a release, Argo Rollouts narrows the
+# first to the old version and the second to the new one.
+{{- range list .Values.name (printf "%s-canary" .Values.name) }}
+---
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ .Values.name }}
+  name: {{ . }}
   labels:
-    app.kubernetes.io/name: {{ .Values.name }}
+    app.kubernetes.io/name: {{ $.Values.name }}
 spec:
   selector:
-    app.kubernetes.io/name: {{ .Values.name }}
+    app.kubernetes.io/name: {{ $.Values.name }}
   ports:
     - name: http
       port: 80
       targetPort: http
+{{- end }}

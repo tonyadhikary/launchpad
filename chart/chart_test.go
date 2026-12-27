@@ -18,19 +18,26 @@ var example = []string{
 	"image.tag=abc123",
 }
 
+// helm renders the chart. Settings after "--set-json" are not text.
 func helm(t *testing.T, sets ...string) (string, error) {
 	t.Helper()
 	args := []string{"template", "demo-shop", ".", "--namespace", "services"}
+	kind := "--set-string"
 	for _, s := range sets {
-		args = append(args, "--set-string", s)
+		if s == "--set-json" {
+			kind = s
+			continue
+		}
+		args = append(args, kind, s)
 	}
 	out, err := exec.Command("helm", args...).CombinedOutput()
 	return string(out), err
 }
 
-func render(t *testing.T) map[string]manifest {
+// render returns every part under "kind" and under "kind/name".
+func render(t *testing.T, more ...string) map[string]manifest {
 	t.Helper()
-	out, err := helm(t, example...)
+	out, err := helm(t, append(slices.Clone(example), more...)...)
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
@@ -42,6 +49,7 @@ func render(t *testing.T) map[string]manifest {
 		}
 		if kind, ok := m["kind"].(string); ok {
 			byKind[kind] = m
+			byKind[kind+"/"+at(t, m, "metadata", "name").(string)] = m
 		}
 	}
 	return byKind
@@ -77,7 +85,7 @@ func want(t *testing.T, expected, got any) {
 }
 
 func pod(t *testing.T) (spec, container any) {
-	spec = at(t, render(t)["Deployment"], "spec", "template", "spec")
+	spec = at(t, render(t)["Rollout"], "spec", "template", "spec")
 	return spec, at(t, spec, "containers", 0)
 }
 
@@ -114,25 +122,107 @@ func TestStopsGently(t *testing.T) {
 	want(t, 5.0, at(t, c, "lifecycle", "preStop", "sleep", "seconds"))
 }
 
-func TestIngressHost(t *testing.T) {
-	in := render(t)["Ingress"]
-	want(t, "traefik", at(t, in, "spec", "ingressClassName"))
-	want(t, "demo-shop.localhost", at(t, in, "spec", "rules", 0, "host"))
-	want(t, "demo-shop", at(t, in, "spec", "rules", 0, "http", "paths", 0, "backend", "service", "name"))
+func TestAddress(t *testing.T) {
+	route := at(t, render(t)["IngressRoute"], "spec")
+	want(t, "web", at(t, route, "entryPoints", 0))
+	want(t, "Host(`demo-shop.localhost`)", at(t, route, "routes", 0, "match"))
+	want(t, "TraefikService", at(t, route, "routes", 0, "services", 0, "kind"))
+	want(t, "demo-shop", at(t, route, "routes", 0, "services", 0, "name"))
+}
+
+func TestNoOldKinds(t *testing.T) {
+	all := render(t)
+	for _, kind := range []string{"Deployment", "Ingress", "ServiceMonitor"} {
+		if all[kind] != nil {
+			t.Errorf("still has a %s", kind)
+		}
+	}
+}
+
+func canary(t *testing.T) any { return at(t, render(t)["Rollout"], "spec", "strategy", "canary") }
+
+func TestTrafficSteps(t *testing.T) {
+	c := canary(t)
+	steps := at(t, c, "steps").([]any)
+	if len(steps) != 4 {
+		t.Fatalf("got %d steps", len(steps))
+	}
+	for i, weight := range []float64{10, 50} {
+		want(t, weight, at(t, steps, 2*i, "setWeight"))
+		check := at(t, steps, 2*i+1, "analysis")
+		want(t, "demo-shop", at(t, check, "templates", 0, "templateName"))
+		want(t, "hash", at(t, check, "args", 0, "name"))
+		want(t, "Latest", at(t, check, "args", 0, "valueFrom", "podTemplateHashValue"))
+	}
+	want(t, "demo-shop", at(t, c, "stableService"))
+	want(t, "demo-shop-canary", at(t, c, "canaryService"))
+	want(t, "demo-shop", at(t, c, "trafficRouting", "traefik", "weightedTraefikServiceName"))
+	want(t, "stable", at(t, c, "stableMetadata", "labels", "role"))
+	want(t, "canary", at(t, c, "canaryMetadata", "labels", "role"))
+}
+
+func TestReturnsToRecentVersionAtOnce(t *testing.T) {
+	spec := at(t, render(t)["Rollout"], "spec").(manifest)
+	want(t, 3.0, at(t, spec, "rollbackWindow", "revisions"))
+	// After a rejected release it can wait forever, so the check "running" does this.
+	if spec["progressDeadlineAbort"] != nil {
+		t.Error("uses progressDeadlineAbort")
+	}
+}
+
+// Argo Rollouts sets the weights. If Git named them, Argo CD would undo that.
+func TestWeightIsLeftToRollouts(t *testing.T) {
+	services := at(t, render(t)["TraefikService"], "spec", "weighted", "services").([]any)
+	if len(services) != 2 {
+		t.Fatalf("got %v", services)
+	}
+	for i, name := range []string{"demo-shop", "demo-shop-canary"} {
+		want(t, name, at(t, services, i, "name"))
+		if services[i].(manifest)["weight"] != nil {
+			t.Error("names a weight")
+		}
+	}
 }
 
 func TestMonitored(t *testing.T) {
 	all := render(t)
-	m := all["ServiceMonitor"]
-	want(t, "/metrics", at(t, m, "spec", "endpoints", 0, "path"))
-	want(t, "15s", at(t, m, "spec", "endpoints", 0, "interval"))
-	want(t, at(t, all["Service"], "spec", "ports", 0, "name"), at(t, m, "spec", "endpoints", 0, "port"))
-	// The monitor must select exactly this service.
+	m := at(t, all["PodMonitor"], "spec")
+	end := at(t, m, "podMetricsEndpoints", 0)
+	want(t, "/metrics", at(t, end, "path"))
+	want(t, "5s", at(t, end, "interval"))
+	want(t, at(t, all["Rollout"], "spec", "template", "spec", "containers", 0, "ports", 0, "name"), at(t, end, "port"))
+	// Exactly the copies of this service, and each once.
 	label := "app.kubernetes.io/name"
-	want(t, "demo-shop", at(t, m, "spec", "selector", "matchLabels", label))
-	want(t, "demo-shop", at(t, all["Service"], "metadata", "labels", label))
-	want(t, "demo-shop", at(t, all["Service"], "spec", "selector", label))
-	want(t, "demo-shop", at(t, all["Deployment"], "spec", "template", "metadata", "labels", label))
+	want(t, "demo-shop", at(t, m, "selector", "matchLabels", label))
+	want(t, "demo-shop", at(t, all["Rollout"], "spec", "template", "metadata", "labels", label))
+	// The labels that the checks, the alerts and the dashboard use.
+	want(t, "service", at(t, end, "relabelings", 0, "targetLabel"))
+	want(t, "demo-shop", at(t, end, "relabelings", 0, "replacement"))
+	want(t, "rollouts-pod-template-hash", at(t, m, "podTargetLabels", 0))
+	want(t, "role", at(t, m, "podTargetLabels", 1))
+}
+
+func TestServices(t *testing.T) {
+	all := render(t)
+	for _, name := range []string{"demo-shop", "demo-shop-canary"} {
+		s := all["Service/"+name]
+		want(t, "demo-shop", at(t, s, "spec", "selector", "app.kubernetes.io/name"))
+		want(t, "http", at(t, s, "spec", "ports", 0, "targetPort"))
+	}
+}
+
+func TestReleaseSettings(t *testing.T) {
+	for _, bad := range []string{
+		`release.maxFailures=1`, `release.maxFailures=0`, `release.maxFailures="0.1"`, `release.maxSeconds=0`,
+		`release.startSeconds=5`, `release.other=1`, `probePaths=["/a b"]`, `probePaths=["/{{x}}"]`,
+	} {
+		if _, err := helm(t, append(slices.Clone(example), "--set-json", bad)...); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+	notes := at(t, render(t, "--set-json", "release.maxFailures=0.1")["Rollout"], "metadata", "annotations")
+	want(t, "0.1", at(t, notes, "launchpad-max-failures"))
+	want(t, "0.5", at(t, notes, "launchpad-max-seconds"))
 }
 
 func TestVersionPassed(t *testing.T) {

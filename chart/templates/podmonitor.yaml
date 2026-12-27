@@ -1,0 +1,20 @@
+# Asks the copies themselves. Outside a release both services lead to the same
+# copies, so asking through the services would count every request twice.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: {{ .Values.name }}
+  labels:
+    app.kubernetes.io/name: {{ .Values.name }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Values.name }}
+  podTargetLabels: [rollouts-pod-template-hash, role]
+  podMetricsEndpoints:
+    - port: http
+      path: /metrics
+      interval: 5s # a release is judged on 30 seconds
+      relabelings:
+        - targetLabel: service
+          replacement: {{ .Values.name }}

@@ -1,13 +1,8 @@
 package chart
 
 import (
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
-
-	"sigs.k8s.io/yaml"
 )
 
 const prometheusImage = "quay.io/prometheus/prometheus:v3.17.0-distroless" // the one the monitoring chart runs
@@ -89,29 +84,5 @@ tests:
 `
 
 func TestAlertRules(t *testing.T) {
-	if err := exec.Command("docker", "version", "--format", "{{.Server.Version}}").Run(); err != nil {
-		if os.Getenv("CI") != "" {
-			t.Fatal("Docker is not running")
-		}
-		t.Skip("needs Docker, which is not running")
-	}
-	rules, err := yaml.Marshal(at(t, render(t)["PrometheusRule"], "spec"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	// The image runs as another user, who must be able to read the files.
-	for name, text := range map[string]string{"rules.yaml": string(rules), "tests.yaml": ruleTests} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.Chmod(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	out, err := exec.Command("docker", "run", "--rm", "-v", dir+":/rules:ro", "--entrypoint", "/bin/promtool",
-		prometheusImage, "test", "rules", "/rules/tests.yaml").CombinedOutput()
-	if err != nil {
-		t.Errorf("%v: %s", err, out)
-	}
+	promtool(t, at(t, render(t)["PrometheusRule"], "spec"), ruleTests)
 }

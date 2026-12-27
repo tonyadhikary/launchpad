@@ -1,0 +1,113 @@
+# Argo Rollouts runs this. It works like a Deployment, but gives a new version
+# only a part of the traffic until the checks in analysis.yaml have passed.
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: {{ .Values.name }}
+  labels:
+    app.kubernetes.io/name: {{ .Values.name }}
+  annotations:
+    # The message about an undone release names these limits.
+    launchpad-max-failures: {{ .Values.release.maxFailures | quote }}
+    launchpad-max-seconds: {{ .Values.release.maxSeconds | quote }}
+spec:
+  replicas: {{ .Values.replicas }}
+  # Going back to a recent version skips the steps, because it has passed them.
+  rollbackWindow:
+    revisions: 3
+  # Only a report. The check "running" undoes a release that does not start:
+  # after a rejected release, progressDeadlineAbort can wait forever.
+  progressDeadlineSeconds: 600
+  analysis:
+    successfulRunHistoryLimit: 20
+    unsuccessfulRunHistoryLimit: 20
+  strategy:
+    canary:
+      stableService: {{ .Values.name }}
+      canaryService: {{ .Values.name }}-canary
+      trafficRouting:
+        traefik:
+          weightedTraefikServiceName: {{ .Values.name }}
+      stableMetadata:
+        labels:
+          role: stable
+      canaryMetadata:
+        labels:
+          role: canary
+      # Runs beside all steps.
+      analysis:
+        templates:
+          - templateName: {{ .Values.name }}-running
+        args:
+          - name: hash
+            valueFrom:
+              podTemplateHashValue: Latest
+          - name: old
+            valueFrom:
+              podTemplateHashValue: Stable
+      steps:
+        - setWeight: 10
+        - analysis: &checks
+            templates:
+              - templateName: {{ .Values.name }}
+            args:
+              - name: hash
+                valueFrom:
+                  podTemplateHashValue: Latest
+        - setWeight: 50
+        - analysis: *checks
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Values.name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ .Values.name }}
+    spec:
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: ghcr
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          ports:
+            - name: http
+              containerPort: {{ .Values.port }}
+          env:
+            - name: APP_VERSION
+              value: {{ .Values.image.tag | quote }}
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          # Traffic takes a moment to move away from a pod that is stopping.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          # The rest of the disk is read-only.
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

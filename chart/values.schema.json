@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft-07/schema#",
   "type": "object",
   "additionalProperties": false,
-  "required": ["name", "image", "port", "replicas", "probePaths", "resources"],
+  "required": ["name", "image", "port", "replicas", "release", "probePaths", "resources"],
   "properties": {
     "name": {
       "description": "3 to 40 lowercase letters, digits and hyphens, starting with a letter",
@@ -20,7 +20,17 @@
     },
     "port": { "type": "integer", "minimum": 1024, "maximum": 65535 },
     "replicas": { "type": "integer", "minimum": 1, "maximum": 10 },
-    "probePaths": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^/" } },
+    "release": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["maxFailures", "maxSeconds", "startSeconds"],
+      "properties": {
+        "maxFailures": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 },
+        "maxSeconds": { "type": "number", "exclusiveMinimum": 0, "maximum": 5 },
+        "startSeconds": { "type": "integer", "minimum": 10, "maximum": 600 }
+      }
+    },
+    "probePaths": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^/[^\\s{}]*$" } },
     "resources": { "type": "object" },
     "global": { "type": "object" }
   }

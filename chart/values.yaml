@@ -9,7 +9,14 @@ image:
 port: 8000
 replicas: 2
 
-# Read-only pages that a gradual rollout may request. Used from stage 3.
+# When to undo a release. See templates/analysis.yaml.
+release:
+  maxFailures: 0.05 # share of requests that may fail
+  maxSeconds: 0.5 # for the slowest 5% of requests
+  startSeconds: 60 # time that a new version has to start
+
+# Pages that Launchpad requests during a release, so that a service without
+# visitors can be judged too. They must only read.
 probePaths: ["/"]
 
 resources:
