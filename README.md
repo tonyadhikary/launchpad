@@ -4,18 +4,26 @@
 
 A small developer platform that runs on one laptop. `launchpad up` builds a Kubernetes cluster with deployment and
 monitoring. `launchpad new payments-api` then creates a service with its own repository, tests, security scan, address,
-dashboard and alerts. After that, every merged change goes live by itself.
+dashboard and alerts. After that, every merged change goes live step by step, and a bad one is undone without a person.
 
-![Grafana dashboard with requests, failures, response time and running version of the demo shop](docs/images/stage-1-dashboard.png)
+**The same broken version, released twice under the same traffic for five minutes:**
 
-*Two releases of the [demo shop](https://github.com/tonyadhikary/demo-shop) under steady traffic. None of the
-requests failed.*
+| | Failed requests |
+|---|---|
+| Ordinary release | 1,190 of 3,001, and counting until somebody notices |
+| Launchpad | 14 of 3,001. Undone after 47 seconds |
+
+![Grafana dashboard: a bad version of the demo shop gets a little traffic and disappears, then a good one takes over](docs/images/stage-3-undone-release.png)
+
+*The [demo shop](https://github.com/tonyadhikary/demo-shop). At 23:56 a version that fails 40% of its requests (blue)
+is undone. At 00:02 the repaired one (yellow) takes over from the old one (green). The checks send requests of their
+own, so the new version answers more than its 10% or 50%.*
 
 | Stage | What it adds | Status |
 |---|---|---|
 | 1. Foundation | The cluster, automatic releases and a dashboard | Works |
 | 2. Platform | `launchpad new`: one command creates a new service. Also `status`, `rollback`, `delete` and alerts | Works |
-| 3. Self-healing | A bad release is noticed and undone without a person | Not built yet |
+| 3. Self-healing | A bad release is noticed and undone without a person | Works |
 
 ## How a change goes live
 
@@ -28,8 +36,11 @@ flowchart TB
         state[launchpad-state<br>list of services]
     end
     subgraph laptop[Cluster on the laptop]
-        argo[Argo CD] -->|updates| service[Service]
+        argo[Argo CD] -->|new version| rollouts[Argo Rollouts]
+        rollouts -->|more traffic, or back| service[Service]
         service -->|numbers| prometheus[Prometheus]
+        prometheus -->|checks| rollouts
+        rollouts -->|undone, and why| alerts
         prometheus --> grafana[Grafana<br>dashboard]
         prometheus --> alerts[Alertmanager]
     end
@@ -45,6 +56,45 @@ flowchart TB
 - **The scanned image is the one that runs.** A failing test, a critical vulnerability with a known fix, or a system
   that no longer gets security fixes stops the release.
 - **Services share one chart and one workflow.** A service repository holds only its code and a few settings.
+
+## What happens to a bad release
+
+A new version starts beside the old one. It gets 10% of the traffic for a minute, then 50% for a minute, then all of
+it. Every 15 seconds three things are checked, and the second failure of a check sends all traffic back to the old
+version:
+
+| Check | Limit |
+|---|---|
+| Failed requests | 5% |
+| Time in which 95% of the requests are answered | 0.5 seconds |
+| It starts within a minute and keeps running | Not ready, or restarted more than once |
+
+A service can choose its own limits in `deploy/values.yaml`. The checks also send a few requests themselves, so a
+service that nobody is using at the moment is judged too.
+
+Discord gets one message:
+
+```text
+demo-shop: release c4f1be0 was undone. 5fe9741 keeps running.
+41% of requests failed while it had 10% of the traffic. The limit is 5%.
+```
+
+`launchpad status` shows a release on its way, or why it was undone:
+
+```text
+demo-shop   running 5fe9741   healthy
+            rejected c4f1be0: 41% of requests failed while it had 10% of the traffic. The limit is 5%
+```
+
+**What it does not do:**
+
+- **Git still names the undone version** until the next merge or `launchpad rollback NAME`.
+- **It sees only what is requested.** A fault on a page that nobody opens during those two minutes goes through. The
+  checks open `/`, and `probePaths` in `deploy/values.yaml` adds more pages.
+- **Without measurements it waits.** If Prometheus stops, the new version keeps its 10% or 50% until Prometheus is
+  back or someone runs `rollback`.
+- **Some visitors notice.** Requests that reach the new version can fail until it is undone.
+- **It needs memory for one more copy** of the service during a release.
 
 ## Run it
 
@@ -100,46 +150,54 @@ All of them can be reached only from your own computer.
 |---|---|
 | `launchpad up` | Creates everything, starts it after a restart, or finishes an interrupted attempt |
 | `launchpad new NAME` | Creates a service and waits until it answers. Run it again to finish an interrupted attempt |
-| `launchpad status` | Shows what runs, and why a new version does not |
-| `launchpad rollback NAME` | Goes back one version, but never to one that was rolled back from |
+| `launchpad status` | Shows what runs, how far a release is, and why one was undone |
+| `launchpad rollback NAME` | Goes back one version, but never to one that was undone or rolled back from |
 | `launchpad delete NAME` | Stops a service and archives its repository. The code stays |
 | `launchpad up --new-token` | Replaces an expired token |
 | `launchpad up --new-webhook` | Sets or replaces the Discord webhook |
 | `launchpad down` | Deletes the cluster and the secrets in it. Your repositories stay |
 
-When a new version keeps crashing, the old one keeps answering, and `status` says so:
-
-```text
-demo-shop          running 8a42d06   healthy
-launchpad-test-1   running 140b2d6   healthy
-                   waiting for 2b6534d: it keeps crashing after it starts
-```
-
-"Healthy" means that the health check passes. A version that passes it but answers with errors is what the alerts are
-for: one when more than 5% of requests fail, one when no copy runs.
+"Healthy" means that the health check passes. Outside a release, two alerts watch a service: one when more than 5% of
+its requests fail, one when no copy runs.
 
 ## Measured results
 
-On a laptop with 16 GB of memory and 12 processor threads, 27 December 2026.
+On a laptop with 16 GB of memory and 12 processor threads, 27 and 28 December 2026.
+
+**Releases**, with version 0.3.0 and about 10 requests a second:
+
+| Measure | Result | Method |
+|---|---|---|
+| A failing version is undone | 47, 27 and 28 seconds | One version that fails 40% of its requests, released three times. From its first answer to the decision |
+| Requests that fail meanwhile | 14, 15 and 13 | The same three releases, on a service with two copies |
+| The same version in an ordinary release | 1,190 of 3,001 failed | Beside the first of the three, with Launchpad 0.2.0, which replaces all copies. Counted for five minutes from its first answer |
+| A good version gets all traffic | 135, 136 and 137 seconds | Three merges in the demo shop, from the start of the release |
+| Failed requests during those | 0 of 4,099 | The same three merges |
+| Merge to fully live | 237, 275 and 345 seconds | The same three merges |
+| `launchpad rollback` after an undone release | 12 and 13 seconds | Two in the demo shop |
+| Memory for the whole cluster | 4.6 to 4.8 GB idle, up to 5.0 GB during a release | `docker stats`, 5 readings 20 seconds apart, and 15 during the releases with two more services |
+| Running `up` again | 59 seconds, 0 of 1,418 requests failed | One run, which moved the cluster from 0.2.0 to 0.3.0. The requests include the minute after it |
+
+**New services and alerts**, with version 0.2.0:
 
 | Measure | Result | Method |
 |---|---|---|
 | `launchpad new` until the service answers | 144, 150 and 152 seconds | Three new services, one after another |
-| `launchpad rollback` until the old version answers | 14, 15 and 15 seconds | One rollback on each of the three. After 22 seconds the newer version had stopped answering |
-| Failed requests during a rollback | 0 of 853 | About 9 requests a second during the three rollbacks |
+| `launchpad rollback` of a working version | 14, 15 and 15 seconds, 0 of 853 requests failed | One on each of the three. After 22 seconds the newer version had stopped answering |
 | An alert reaches Discord | About 2 minutes | One version that answered only with errors, from the first request to the delivery reported by Alertmanager |
-| Merge to live | 180 and 213 seconds | Two merges, from the merge to the first answer from the new version |
-| Failed requests during a release | 0 of 1,571 | About 4 requests a second during both merges |
-| Memory for the whole cluster | 4.6 to 4.7 GB | Five readings of `docker stats`, a minute apart, while idle with four services |
-| First install | About 6 minutes | One run, mostly downloads |
-| Running `up` again | 47 seconds, no service restarted | One run |
+| First install | About 6 minutes | One run of version 0.1.1, mostly downloads |
+
+**Where the time to undo goes:** the first check comes after 15 seconds and the second after 30, so about 30 seconds is
+the fastest possible. In the first of the three releases it took a round of checks longer. A version that crashes gets a
+minute to start first, so undoing it takes about 80 seconds.
+
+**Where the merge time goes:** GitHub took 77 to 109 seconds to test, build, scan and record the version. Argo CD then
+took 25 to 99 seconds to notice it. It looks every 60 seconds, but also remembers the last answer for 60 seconds, so
+this can take up to two minutes. The gradual release took the rest.
 
 **Where the time of `new` goes:** about 12 seconds to create the repository and its code, 110 to 117 seconds for the
-first tests, build and scan on GitHub, and about 21 seconds to start it.
-
-**Where the merge time goes:** GitHub took 67 and 94 seconds to test, build, scan and record the version. Argo CD
-then took 99 and 105 seconds to notice it. It looks every 60 seconds, but also remembers the last answer for 60
-seconds, so this can take up to two minutes. Starting the new version took about 14 seconds.
+first tests, build and scan on GitHub, and about 21 seconds to start it. A first version has nothing to be compared
+with, so it goes live without the steps.
 
 ## Decisions and trade-offs
 
@@ -150,8 +208,11 @@ seconds, so this can take up to two minutes. Starting the new version took about
   at every single call to check it.
 - **A rollback is a commit.** So Git still says what runs, and the history shows who went back and when. The price is
   that a rollback needs GitHub to be reachable.
-- **`rollback` cannot tell whether an old version ever worked,** except when it still runs. Ordinary deployments keep
-  no record of that. Running it again goes back further.
+- **Undoing does not touch Git.** Traffic returns to the old copies, which are still running, so it takes no build and
+  no internet connection. The price is that Git names a version that does not run until someone decides what is next.
+- **Two failed checks, not one.** One failed check may be chance. The price is 15 seconds more of a bad version.
+- **`rollback` knows which versions passed their checks** only while the cluster remembers them, which is the last 20
+  successful and 20 failed checks. An older version may be one that never worked. Running it again goes back further.
 - **The job that runs a service's code cannot publish images.** Only the job after it can.
 - **No login for Grafana.** Acceptable only because the cluster listens on `127.0.0.1`.
 - **A separate, weaker token.** Reusing the GitHub CLI's sign-in would save a step, but would put a token that can
@@ -170,6 +231,13 @@ With the cluster running, this checks the real thing:
 go test -tags e2e ./e2e
 ```
 
+This creates a second cluster for about 12 minutes and releases good, failing, slow and crashing versions in it, also
+without measurements. It needs about 3 GB of memory more:
+
+```powershell
+go test -tags e2e -timeout 25m -run TestReleases ./e2e -releases
+```
+
 ## Remove everything
 
 `launchpad down` deletes the cluster. Then delete the token in your
@@ -181,4 +249,5 @@ channel's settings too.
 - [Design](docs/superpowers/specs/2026-12-27-launchpad-design.md)
 - [Stage 1 plan](docs/superpowers/plans/2026-12-27-stage-1-foundation.md)
 - [Stage 2 plan](docs/superpowers/plans/2026-12-27-stage-2-platform.md)
+- [Stage 3 plan](docs/superpowers/plans/2026-12-27-stage-3-self-healing.md)
 - [Adding a service without Launchpad](docs/by-hand.md), a checklist for a fair comparison. Not timed yet
