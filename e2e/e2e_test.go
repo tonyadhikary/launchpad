@@ -3,6 +3,10 @@
 // Package e2e checks a real cluster. Run launchpad up first, then:
 //
 //	go test -tags e2e ./e2e
+//
+// TestReleases makes a cluster of its own instead:
+//
+//	go test -tags e2e -timeout 25m -run TestReleases ./e2e -releases
 package e2e
 
 import (

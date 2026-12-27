@@ -51,7 +51,7 @@ func TestServicesManifestUsesOwner(t *testing.T) {
 		t.Fatalf("wrong application: %+v", app)
 	}
 	chart, values := app.Sources[0], app.Sources[1]
-	if chart.RepoURL != "https://github.com/someone/launchpad.git" || chart.TargetRevision != "v0.2.0" || chart.Path != "chart" {
+	if chart.RepoURL != "https://github.com/someone/launchpad.git" || chart.TargetRevision != "v0.3.0" || chart.Path != "chart" {
 		t.Errorf("chart comes from %+v", chart)
 	}
 	if len(chart.Helm.ValueFiles) != 1 || chart.Helm.ValueFiles[0] != "$values/deploy/values.yaml" || values.Ref != "values" {

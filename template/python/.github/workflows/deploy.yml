@@ -18,4 +18,4 @@ concurrency:
 
 jobs:
   service:
-    uses: my-owner/launchpad/.github/workflows/service.yml@my-ref # v0.2.0
+    uses: my-owner/launchpad/.github/workflows/service.yml@my-ref # v0.3.0

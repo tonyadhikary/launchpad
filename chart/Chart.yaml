@@ -2,4 +2,4 @@ apiVersion: v2
 name: service
 description: Runs one Launchpad service, with health checks, limits, an address and monitoring
 type: application
-version: 0.2.0
+version: 0.3.0

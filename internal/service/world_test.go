@@ -74,7 +74,7 @@ func (w *world) manager() Manager {
 	return Manager{
 		GitHub:     github.Client{Run: w, Owner: "someone"},
 		Platform:   platform.Platform{Run: w, Owner: "someone"},
-		Release:    "v0.2.0",
+		Release:    "v0.3.0",
 		CheckToken: func(context.Context) error { return nil },
 		Get: func(_ context.Context, name string) (string, error) {
 			if v, ok := w.apps[name]; ok && !w.off {
