@@ -183,6 +183,15 @@ On a laptop with 16 GB of memory and 12 processor threads, 27 and 28 December 20
 | Memory for the whole cluster | 4.6 to 4.8 GB idle, up to 5.0 GB during a release | `docker stats`, 5 readings 20 seconds apart, and 15 during the releases with two more services |
 | Running `up` again | 59 seconds, 0 of 1,418 requests failed | One run, which moved the cluster from 0.2.0 to 0.3.0. The requests include the minute after it |
 
+**The checks added in version 0.3.1**, one release each in the demo shop, with about 10 requests a second:
+
+| Measure | Result | Method |
+|---|---|---|
+| A version that never answers is undone | 97 seconds, 91 requests failed meanwhile | From its first failed request to the decision |
+| Settings that ask for more memory than there is are undone | About 80 seconds, no failed requests | From the start of the release |
+| `launchpad rollback` of a working version | 24 seconds, no failed requests | To a version that had passed with the same settings |
+| Running `up` again | 27 seconds, 0 of 2,278 requests failed | It moved the cluster from 0.3.0 to 0.3.1. The requests include the release that this starts |
+
 **New services and alerts**, with version 0.2.0:
 
 | Measure | Result | Method |
@@ -194,7 +203,7 @@ On a laptop with 16 GB of memory and 12 processor threads, 27 and 28 December 20
 
 **Where the time to undo goes:** the first check comes after 15 seconds and the second after 30, so about 30 seconds is
 the fastest possible. In the first of the three releases it took a round of checks longer. A version that crashes gets a
-minute to start first, so undoing it takes about 80 seconds.
+minute to start first, so undoing it takes about 80 seconds. One that hangs is judged after the first minute of requests.
 
 **Where the merge time goes:** GitHub took 77 to 109 seconds to test, build, scan and record the version. Argo CD then
 took 25 to 99 seconds to notice it. It looks every 60 seconds, but also remembers the last answer for 60 seconds, so
