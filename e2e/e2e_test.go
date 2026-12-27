@@ -73,26 +73,36 @@ func TestDemoShopResponds(t *testing.T) {
 	t.Errorf("Git says %s, but the shop answers %d: %s", values.Image.Tag, status, body)
 }
 
-// counted asks Prometheus how many /products requests it has seen.
-func counted(t *testing.T) float64 {
+// counted asks Prometheus how many /products requests each copy has answered.
+// Added up, the number would fall when a release replaces the copies.
+func counted(t *testing.T) map[string]float64 {
 	t.Helper()
-	query := url.QueryEscape(`sum(http_requests_total{service="demo-shop",path="/products"}) or vector(0)`)
+	query := url.QueryEscape(`sum by (pod) (http_requests_total{service="demo-shop",path="/products"})`)
 	out, err := exec.CommandContext(context.Background(), "kubectl", "--context", "k3d-launchpad", "get", "--raw",
 		"/api/v1/namespaces/monitoring/services/monitoring-kube-prometheus-prometheus:9090/proxy/api/v1/query?query="+query).Output()
 	if err != nil {
 		t.Fatal(err)
 	}
 	var reply struct {
-		Data struct{ Result []struct{ Value [2]any } }
+		Data struct {
+			Result []struct {
+				Metric struct{ Pod string }
+				Value  [2]any
+			}
+		}
 	}
-	if err := json.Unmarshal(out, &reply); err != nil || len(reply.Data.Result) != 1 {
+	if err := json.Unmarshal(out, &reply); err != nil {
 		t.Fatalf("unexpected answer: %s", out)
 	}
-	n, err := strconv.ParseFloat(fmt.Sprint(reply.Data.Result[0].Value[1]), 64)
-	if err != nil {
-		t.Fatal(err)
+	counts := map[string]float64{}
+	for _, r := range reply.Data.Result {
+		n, err := strconv.ParseFloat(fmt.Sprint(r.Value[1]), 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		counts[r.Metric.Pod] = n
 	}
-	return n
+	return counts
 }
 
 func TestTrafficReachesPrometheus(t *testing.T) {
@@ -105,7 +115,11 @@ func TestTrafficReachesPrometheus(t *testing.T) {
 	}
 	var rose float64
 	for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(3 * time.Second) {
-		if rose = counted(t) - before; rose >= sent {
+		rose = 0
+		for pod, n := range counted(t) {
+			rose += n - before[pod]
+		}
+		if rose >= sent {
 			return
 		}
 	}
