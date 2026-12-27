@@ -72,7 +72,10 @@ spec:
       provider:
         prometheus:
           address: {{ $prometheus }}
-          query: sum(kube_replicaset_status_ready_replicas{namespace={{ .Release.Namespace | quote }},replicaset="{{ .Values.name }}-{{ $hash }}"})
+          # The number of ready copies, or 0 if they had to be started again more than once.
+          query: |
+            sum(kube_replicaset_status_ready_replicas{namespace={{ .Release.Namespace | quote }},replicaset="{{ .Values.name }}-{{ $hash }}"})
+              * (sum(kube_pod_container_status_restarts_total{namespace={{ .Release.Namespace | quote }},pod=~"{{ .Values.name }}-{{ $hash }}-.*"}) < bool 2)
     # Looks up the old version for the message in Discord.
     - name: old-version
       count: 1
@@ -85,7 +88,7 @@ spec:
     # Steady requests to the new version, so that a quiet service can be judged.
     - name: traffic
       interval: 1s
-      failureLimit: -1
+      failureLimit: 100000
       consecutiveErrorLimit: 100000
       provider:
         job:

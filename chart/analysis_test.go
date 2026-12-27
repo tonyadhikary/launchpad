@@ -86,7 +86,9 @@ func TestTraffic(t *testing.T) {
 	all := render(t, "--set-json", `probePaths=["/","/items?q=$(id)'\"x"]`)
 	c := check(t, all, "demo-shop-running", "traffic")
 	// A failing helper must not stop asking.
-	want(t, -1.0, at(t, c, "failureLimit"))
+	if at(t, c, "failureLimit").(float64) < 10000 {
+		t.Error("stops after a few failures")
+	}
 	want(t, nil, c["count"])
 	spec := at(t, c, "provider", "job", "spec", "template", "spec")
 	want(t, true, at(t, spec, "securityContext", "runAsNonRoot"))
@@ -143,8 +145,17 @@ tests:
     input_series:
       - {series: 'kube_replicaset_status_ready_replicas{namespace="services",replicaset="demo-shop-new"}', values: "1x20"}
       - {series: 'kube_replicaset_status_ready_replicas{namespace="services",replicaset="demo-shop-old"}', values: "0x20"}
+      - {series: 'kube_pod_container_status_restarts_total{namespace="services",pod="demo-shop-new-abcde"}', values: "1x20"}
+      - {series: 'kube_pod_container_status_restarts_total{namespace="services",pod="demo-shop-old-abcde"}', values: "9x20"}
     promql_expr_test:
       - {expr: "running", eval_time: 1m, exp_samples: [{labels: running, value: 1}]}
+  - name: it comes back each time, and dies again
+    interval: 5s
+    input_series:
+      - {series: 'kube_replicaset_status_ready_replicas{namespace="services",replicaset="demo-shop-new"}', values: "1x20"}
+      - {series: 'kube_pod_container_status_restarts_total{namespace="services",pod="demo-shop-new-abcde"}', values: "2x20"}
+    promql_expr_test:
+      - {expr: "running", eval_time: 1m, exp_samples: [{labels: running, value: 0}]}
 `
 
 func TestQueries(t *testing.T) {
