@@ -35,11 +35,6 @@ func (w *world) deleted(t *testing.T) {
 
 func TestDelete(t *testing.T) {
 	w := deletable(t)
-	w.before = func(line string) {
-		if _, runs := w.apps[shop]; runs && strings.Contains(line, "PATCH") {
-			t.Error("archives before the service is gone")
-		}
-	}
 	var asked string
 	m := w.manager()
 	m.Confirm = func(q string) bool { asked = q; return true }
@@ -50,7 +45,7 @@ func TestDelete(t *testing.T) {
 	if want := "This stops payments-api and archives someone/payments-api. The code stays, and the name stays taken. Continue?"; asked != want {
 		t.Errorf("asked %q", asked)
 	}
-	want := []string{"DELETE repos/someone/launchpad-state/contents/services/payments-api.yaml", "PATCH repos/someone/payments-api"}
+	want := []string{"PATCH repos/someone/payments-api", "DELETE repos/someone/launchpad-state/contents/services/payments-api.yaml"}
 	if !slices.Equal(w.writes, want) {
 		t.Errorf("wrote %q", w.writes)
 	}
@@ -65,9 +60,13 @@ func TestDeleteRecoversFromEveryFailure(t *testing.T) {
 		t.Fatalf("only %d calls, so this test proves little", len(probe.calls))
 	}
 	for n := 1; n <= len(probe.calls); n++ {
-		for _, late := range []bool{false, true} {
-			t.Run(fmt.Sprintf("call %d late %v", n, late), func(t *testing.T) {
+		for i := range 4 {
+			late, edited := i%2 == 1, i > 1
+			t.Run(fmt.Sprintf("call %d late %v edited %v", n, late, edited), func(t *testing.T) {
 				w := deletable(t)
+				if edited {
+					w.repos[shop].description = "My shop" // changed on GitHub's website
+				}
 				w.failAt, w.tooLate = n, late
 				_ = w.manager().Delete(ctx, shop)
 				w.failAt = 0

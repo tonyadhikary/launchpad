@@ -29,7 +29,7 @@ type application struct {
 		Health struct{ Status, Message string }
 		// The result of the last attempt to change the cluster.
 		OperationState struct{ Phase, Message string }
-		Conditions     []struct{ Message string }
+		Conditions     []struct{ Type, Message string }
 	}
 }
 
@@ -140,6 +140,34 @@ func (p Platform) application(ctx context.Context, name string) (application, er
 		return app, fmt.Errorf("unreadable status of %s: %w", name, err)
 	}
 	return app, nil
+}
+
+// Refusal returns why Argo CD cannot bring the application to what Git asks
+// for, for example because of a setting that the chart does not know.
+func (p Platform) Refusal(ctx context.Context, name string) string {
+	app, err := p.application(ctx, name)
+	if err != nil || app.Status.Sync.Status == "Synced" {
+		return ""
+	}
+	var reasons []string
+	for _, c := range app.Status.Conditions {
+		if strings.HasSuffix(c.Type, "Error") {
+			reasons = append(reasons, c.Message)
+		}
+	}
+	if o := app.Status.OperationState; len(reasons) == 0 && (o.Phase == "Failed" || o.Phase == "Error") {
+		reasons = append(reasons, o.Message)
+	}
+	// Helm's own words come last, after the command that was run.
+	text := strings.Join(reasons, ". ")
+	if i := strings.LastIndex(text, "Error: "); i >= 0 {
+		text = text[i+len("Error: "):]
+	}
+	text = strings.Join(strings.Fields(text), " ")
+	if r := []rune(text); len(r) > 300 {
+		text = string(r[:300]) + "..."
+	}
+	return text
 }
 
 func (p Platform) appStatus(ctx context.Context, name string) (ready bool, detail string) {

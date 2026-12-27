@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tonyadhikary/launchpad/internal/github"
+	"github.com/tonyadhikary/launchpad/internal/run"
 )
 
 const shop = "payments-api"
@@ -158,6 +159,30 @@ func TestNewFailedBuild(t *testing.T) {
 	}
 	w.finished(t, shop)
 }
+
+// The build takes minutes, so one lost answer must not end the command.
+func TestNewSurvivesLostAnswersWhileBuilding(t *testing.T) {
+	for _, text := range []string{"gh: Bad Gateway (HTTP 502)", "read tcp 10.0.0.1: wsarecv: An existing connection was forcibly closed"} {
+		w := newWorld(t)
+		m := w.manager()
+		lost := 0
+		m.GitHub.Run = runnerFunc(func(c run.Cmd) (string, error) {
+			if strings.Contains(strings.Join(c.Args, " "), "/runs?") && lost == 0 {
+				lost++
+				return "", errors.New(text)
+			}
+			return w.Run(ctx, c)
+		})
+		if err := m.New(ctx, shop); err != nil || lost != 1 {
+			t.Errorf("%s: %v", text, err)
+		}
+	}
+}
+
+type runnerFunc func(run.Cmd) (string, error)
+
+func (f runnerFunc) Has(string) bool                                  { return true }
+func (f runnerFunc) Run(_ context.Context, c run.Cmd) (string, error) { return f(c) }
 
 func TestNewNoBuildStarts(t *testing.T) {
 	w := newWorld(t)

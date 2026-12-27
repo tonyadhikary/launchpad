@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,7 +30,7 @@ var (
 	ErrNotFound    = errors.New("not found on GitHub")
 	ErrConflict    = errors.New("the file changed in the meantime")
 	ErrSignedOut   = errors.New("the GitHub CLI is not signed in. Run: gh auth login -s workflow")
-	ErrUnreachable = errors.New("GitHub cannot be reached. Check your internet connection")
+	ErrUnreachable = errors.New("GitHub cannot be reached right now. Check your internet connection and try again")
 )
 
 // Client works on the owner's repositories through the GitHub CLI, so
@@ -283,6 +284,9 @@ func api(ctx context.Context, r run.Runner, method, path string, body, reply any
 	return nil
 }
 
+// unreachable matches everything that may go away by itself.
+var unreachable = regexp.MustCompile(`HTTP 5\d\d|(dial|read|write) tcp|no such host|error connecting|connection reset|EOF`)
+
 // named turns the text of a gh error into one of the errors above.
 func named(ctx context.Context, err error) error {
 	text := err.Error()
@@ -295,7 +299,7 @@ func named(ctx context.Context, err error) error {
 		return fmt.Errorf("%w (%w)", ErrSignedOut, err)
 	case strings.Contains(text, "HTTP 409"):
 		return fmt.Errorf("%w (%w)", ErrConflict, err)
-	case errors.Is(err, run.ErrTimeout), strings.Contains(text, "dial tcp"), strings.Contains(text, "no such host"), strings.Contains(text, "error connecting"):
+	case errors.Is(err, run.ErrTimeout), unreachable.MatchString(text):
 		return fmt.Errorf("%w (%w)", ErrUnreachable, err)
 	}
 	return err

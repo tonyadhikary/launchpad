@@ -39,6 +39,8 @@ type world struct {
 	apps    map[string]string // what the cluster runs: service to version
 	broken  map[string]string // versions that never start, and why
 	off     bool              // the cluster is stopped
+	extra   []string          // more pods, as kubectl prints them
+	refused string            // why Argo CD cannot use the settings
 	calls   []string
 	writes  []string
 	failAt  int  // this call fails, counted from 1
@@ -341,6 +343,10 @@ func (w *world) kubectl(line string) (string, error) {
 		if tag, _ := github.Tag(w.repos[name].files["deploy/values.yaml"]); tag != version {
 			health = "Progressing"
 		}
+		if w.refused != "" {
+			return asJSON(map[string]any{"status": map[string]any{"sync": map[string]any{"status": "Unknown"}, "health": map[string]any{"status": "Healthy"},
+				"conditions": []any{map[string]any{"type": "ComparisonError", "message": w.refused}, map[string]any{"type": "SharedResourceWarning", "message": "harmless"}}}}), nil
+		}
 		return `{"status":{"sync":{"status":"Synced"},"health":{"status":"` + health + `"}}}`, nil
 	case strings.Contains(line, "get pods"):
 		return w.pods(), nil
@@ -380,6 +386,9 @@ func (w *world) pods() string {
 			}
 			add(name, tag, false, state)
 		}
+	}
+	for _, text := range w.extra {
+		items = append(items, json.RawMessage(text))
 	}
 	return asJSON(map[string]any{"items": items})
 }

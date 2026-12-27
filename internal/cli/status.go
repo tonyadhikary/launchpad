@@ -43,7 +43,7 @@ func newStatus(r run.Runner) *cobra.Command {
 				case s.Wanted == "":
 					cmd.Printf("%*s   %s\n", width, "", s.Problem)
 				case s.Wanted == s.Running:
-					cmd.Printf("%*s   not every copy is ready: %s\n", width, "", s.Problem)
+					cmd.Printf("%*s   %s\n", width, "", s.Problem)
 				default:
 					cmd.Printf("%*s   waiting for %s: %s\n", width, "", short(s.Wanted), s.Problem)
 				}

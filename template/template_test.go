@@ -39,6 +39,17 @@ func TestRender(t *testing.T) {
 	}
 }
 
+// The tests run on the Python named in the workflow, so a new one in the
+// Dockerfile alone would turn green without being tested.
+func TestDependabotKeepsPythonVersion(t *testing.T) {
+	text := render(t)[".github/dependabot.yml"]
+	for _, want := range []string{"dependency-name: python", "version-update:semver-major", "version-update:semver-minor"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("lacks %q", want)
+		}
+	}
+}
+
 func TestEveryPackageIsPinned(t *testing.T) {
 	files := render(t)
 	for _, line := range strings.Split(files["requirements.txt"]+files["requirements-dev.txt"], "\n") {

@@ -49,7 +49,7 @@ func TestStatusPrints(t *testing.T) {
 
 func TestStatusPrintsHalfUpdated(t *testing.T) {
 	out, _, err := runService(t, shopAt(versionB, podJSON(versionA, `{"running":{}}`, "true"), podJSON(versionB, `{"running":{}}`, "true")), "", "status", "shop")
-	if err != nil || out != "shop   running bbbbbbb   healthy\n       not every copy is ready: it is replacing the old version\n" {
+	if err != nil || out != "shop   running bbbbbbb   healthy\n       it is replacing the old version\n" {
 		t.Errorf("%v, printed:\n%s", err, out)
 	}
 }

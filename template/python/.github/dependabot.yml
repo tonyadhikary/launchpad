@@ -12,6 +12,11 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    # The tests run on the Python of Launchpad's workflow, so they would not
+    # notice a problem with another one.
+    ignore:
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

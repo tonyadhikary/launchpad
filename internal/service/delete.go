@@ -26,7 +26,8 @@ func (m Manager) Delete(ctx context.Context, name string) error {
 	if err != nil && exists {
 		return step("looking at the repository", again, err)
 	}
-	if !listed && !(exists && repo.Ours) {
+	// An archived repository may be the rest of an interrupted delete.
+	if !listed && !(exists && (repo.Ours || repo.Archived)) {
 		return fmt.Errorf("there is no service %s. launchpad status lists all of them", name)
 	}
 	full := m.GitHub.Owner + "/" + name
@@ -37,6 +38,16 @@ func (m Manager) Delete(ctx context.Context, name string) error {
 		}
 	}
 
+	// The repository goes first. Until the end, the entry in the list proves
+	// that it is a service, so that an interrupted delete can be continued.
+	if archive {
+		if err := m.GitHub.Archive(ctx, name); err != nil {
+			return step("archiving the repository", again, err)
+		}
+	}
+	if exists {
+		m.Say("✓ Repository archived: https://github.com/" + full)
+	}
 	if listed {
 		if err := m.GitHub.DeleteFile(ctx, github.StateRepo, entryPath(name), "Remove "+name, file.SHA); err != nil {
 			return step("removing it from the list of services", again, err)
@@ -55,15 +66,6 @@ func (m Manager) Delete(ctx context.Context, name string) error {
 			return step("stopping it", again, err)
 		}
 		m.Say("✓ Stopped")
-	}
-
-	if archive {
-		if err := m.GitHub.Archive(ctx, name); err != nil {
-			return step("archiving the repository", again, err)
-		}
-	}
-	if exists {
-		m.Say("✓ Repository archived: https://github.com/" + full)
 	}
 	return nil
 }

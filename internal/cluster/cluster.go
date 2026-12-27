@@ -39,9 +39,16 @@ var tools = []struct{ name, wingetID string }{
 	{"gh", "GitHub.cli"},
 }
 
-// CheckTools reports every missing program at once, then checks that Docker
-// responds.
+// CheckTools also checks that Docker responds.
 func CheckTools(ctx context.Context, r run.Runner) error {
+	if err := CheckInstalled(r); err != nil {
+		return err
+	}
+	return CheckDocker(ctx, r)
+}
+
+// CheckInstalled reports every missing program at once.
+func CheckInstalled(r run.Runner) error {
 	var missing []string
 	for _, t := range tools {
 		if !r.Has(t.name) {
@@ -51,7 +58,7 @@ func CheckTools(ctx context.Context, r run.Runner) error {
 	if len(missing) > 0 {
 		return fmt.Errorf("these programs are missing. Install them, then open a new terminal:\n%s", strings.Join(missing, "\n"))
 	}
-	return CheckDocker(ctx, r)
+	return nil
 }
 
 // CheckDocker must come before any k3d command, because k3d hangs when

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -94,6 +95,58 @@ func TestRollbackAgainWhileOnItsWay(t *testing.T) {
 	w.repos["demo-shop"].setTag("B") // C still runs
 	if _, to, err := w.manager().Rollback(ctx, "demo-shop"); err != nil || to != "B" || len(w.writes) > 0 {
 		t.Errorf("went to %s, %v, wrote %q", to, err, w.writes)
+	}
+}
+
+// C stopped working, and the first rollback to B was cut off. Nothing runs.
+func TestRollbackAgainWhileNothingRuns(t *testing.T) {
+	w := history(t, "A B C")
+	w.repos["demo-shop"].setTag("B")
+	w.broken["B"], w.apps["demo-shop"] = "Starting", ""
+	if _, to, _ := w.manager().Rollback(ctx, "demo-shop"); to != "B" || len(w.writes) > 0 {
+		t.Errorf("went to %s, wrote %q", to, w.writes)
+	}
+}
+
+// The release arrives after the file was read, but before the history was.
+func TestRollbackDuringReleaseBetweenReads(t *testing.T) {
+	w := history(t, "A B")
+	w.before = func(line string) {
+		if strings.Contains(line, "graphql") {
+			w.before = nil
+			w.repos["demo-shop"].setTag("C")
+		}
+	}
+	_, _, err := w.manager().Rollback(ctx, "demo-shop")
+	if err == nil || !strings.Contains(err.Error(), "a new release arrived, nothing was changed") || len(w.writes) > 0 {
+		t.Errorf("got %v, wrote %q", err, w.writes)
+	}
+}
+
+func TestRollbackReplacedWhileWaiting(t *testing.T) {
+	w := history(t, "A B")
+	w.broken["A"] = "Starting"
+	w.before = func(line string) {
+		if len(w.writes) > 0 && strings.Contains(line, "get pods") {
+			w.before = nil
+			w.repos["demo-shop"].setTag("C")
+		}
+	}
+	_, _, err := w.manager().Rollback(ctx, "demo-shop")
+	if err == nil || !strings.Contains(err.Error(), "newer release C") || strings.Contains(err.Error(), "launchpad rollback") {
+		t.Errorf("got %v", err)
+	}
+}
+
+// Going back further would not help against an expired token.
+func TestRollbackExpiredToken(t *testing.T) {
+	w := history(t, "A B")
+	w.broken["A"] = "ImagePullBackOff"
+	m := w.manager()
+	m.CheckToken = func(context.Context) error { return github.ErrBadToken }
+	_, _, err := m.Rollback(ctx, "demo-shop")
+	if err == nil || !strings.Contains(err.Error(), "launchpad up --new-token") || strings.Contains(err.Error(), "launchpad rollback") {
+		t.Errorf("got %v", err)
 	}
 }
 

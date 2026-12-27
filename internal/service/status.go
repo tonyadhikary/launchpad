@@ -21,6 +21,7 @@ type Status struct {
 	Problem               string // why not
 
 	failing bool // Wanted was tried and does not work, rather than being on its way
+	noImage bool // because its image cannot be downloaded
 }
 
 // pod is one copy of a service.
@@ -59,7 +60,7 @@ func (m Manager) Status(ctx context.Context, name string) ([]Status, error) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		s := describe(n, wanted, pods[n], func() string { return m.whyNoImage(ctx) })
+		s := m.describe(ctx, n, wanted, pods[n])
 		if err != nil {
 			s.Healthy, s.Problem = false, "its version in Git cannot be read: "+err.Error()
 		}
@@ -80,6 +81,19 @@ func (m Manager) wanted(ctx context.Context, name string) (string, error) {
 	return github.Tag(file.Text)
 }
 
+// describe also asks Argo CD, which knows why there may be no pod at all.
+func (m Manager) describe(ctx context.Context, name, wanted string, pods []pod) Status {
+	s := describe(name, wanted, pods, func() string { return m.whyNoImage(ctx) })
+	started := slices.ContainsFunc(pods, func(p pod) bool { return p.version == wanted })
+	if wanted != "" && (s.Healthy || !started) {
+		if why := m.Platform.Refusal(ctx, name); why != "" {
+			s.Healthy, s.failing = false, !started
+			s.Problem = "Argo CD cannot use its settings: " + why
+		}
+	}
+	return s
+}
+
 func describe(name, wanted string, pods []pod, whyNoImage func() string) Status {
 	s := Status{Name: name, Wanted: wanted}
 	started, others := false, false
@@ -96,8 +110,12 @@ func describe(name, wanted string, pods []pod, whyNoImage func() string) Status 
 			s.Running = wanted
 			continue
 		}
+		if s.failing {
+			continue // a copy that merely starts does not hide one that fails
+		}
 		s.Problem = p.problem
 		s.failing = p.problem != "" || p.noImage
+		s.noImage = p.noImage
 		if p.noImage {
 			s.Problem = whyNoImage()
 		}
@@ -146,11 +164,15 @@ func (m Manager) pods(ctx context.Context) (map[string][]pod, error) {
 			}
 			Spec   struct{ Containers []struct{ Image string } }
 			Status struct {
+				Phase      string
+				Conditions []struct{ Reason, Message string }
+
 				ContainerStatuses []struct {
-					Ready bool
-					State struct {
+					Ready     bool
+					LastState struct{ Terminated *struct{ Reason string } }
+					State     struct {
 						Waiting    *struct{ Reason string }
-						Terminated *struct{}
+						Terminated *struct{ Reason string }
 						Running    *struct{ StartedAt time.Time }
 					}
 				}
@@ -165,18 +187,38 @@ func (m Manager) pods(ctx context.Context) (map[string][]pod, error) {
 		if item.Metadata.DeletionTimestamp != "" || len(item.Spec.Containers) == 0 {
 			continue
 		}
+		// Kubernetes keeps pods that it stopped, for example for lack of memory,
+		// beside the ones that replaced them.
+		if item.Status.Phase == "Failed" || item.Status.Phase == "Succeeded" {
+			continue
+		}
 		image := item.Spec.Containers[0].Image
 		p := pod{version: image[strings.LastIndex(image, ":")+1:]}
 		if len(item.Status.ContainerStatuses) > 0 {
 			c := item.Status.ContainerStatuses[0]
 			p.ready = c.Ready
+			stopped := c.State.Terminated
+			// After a restart of the computer the reason is Unknown.
+			if last := c.LastState.Terminated; stopped == nil && last != nil && last.Reason != "Unknown" {
+				stopped = last
+			}
 			switch {
-			case c.State.Terminated != nil:
+			case stopped != nil && stopped.Reason == "OOMKilled":
+				p.problem = "it is stopped again and again, because it uses more memory than it may"
+			case stopped != nil:
 				p.problem = "it keeps crashing after it starts"
 			case c.State.Waiting != nil:
 				p.problem, p.noImage = explain(c.State.Waiting.Reason)
 			case c.State.Running != nil && time.Since(c.State.Running.StartedAt) > 30*time.Second:
 				p.problem = "it runs, but its health check /healthz fails"
+			}
+		}
+		for _, c := range item.Status.Conditions {
+			if c.Reason == "Unschedulable" {
+				p.problem = "the cluster has no room for it: " + c.Message
+				if strings.Contains(c.Message, "Insufficient memory") {
+					p.problem = "the cluster has not enough free memory for it"
+				}
 			}
 		}
 		name := item.Metadata.Labels["app.kubernetes.io/name"]

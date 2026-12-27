@@ -44,7 +44,7 @@ func target(versions []string, now Status) (string, bool) {
 		return now.Running, true
 	}
 	returned := len(kept) > 0 && slices.Index(versions, now.Wanted) < len(versions)-1
-	if returned && now.Running != "" && now.Running != now.Wanted && !now.failing {
+	if returned && now.Running != now.Wanted && !now.failing {
 		// An earlier rollback is still on its way.
 		return now.Wanted, true
 	}
@@ -73,6 +73,10 @@ func (m Manager) Rollback(ctx context.Context, name string) (from, to string, er
 	if err != nil {
 		return "", "", step("reading the earlier versions", again, err)
 	}
+	arrived := errors.New("a new release arrived, nothing was changed. Look at launchpad status " + name + " first")
+	if len(versions) > 0 && versions[len(versions)-1] != from {
+		return from, "", arrived
+	}
 	pods, err := m.pods(ctx)
 	if err != nil {
 		return "", "", err
@@ -89,20 +93,22 @@ func (m Manager) Rollback(ctx context.Context, name string) (from, to string, er
 		}
 		err = m.GitHub.WriteFile(ctx, name, valuesFile, "Roll back to "+to[:min(7, len(to))], text, file.SHA)
 		if errors.Is(err, github.ErrConflict) {
-			return from, "", errors.New("a new release arrived, nothing was changed. Look at launchpad status " + name + " first")
+			return from, "", arrived
 		}
 		if err != nil {
 			return from, "", step("writing the version to Git", again, err)
 		}
 	}
-	return from, to, m.waitFor(ctx, name, to)
+	return from, to, m.waitFor(ctx, name, from, to)
 }
 
-// waitFor waits until every copy runs the version.
-func (m Manager) waitFor(ctx context.Context, name, version string) error {
+// waitFor waits until every copy runs the version, or a newer release
+// replaces it.
+func (m Manager) waitFor(ctx context.Context, name, from, version string) error {
 	// Without this, Argo CD notices the change by itself within two minutes.
 	_ = m.Platform.RefreshApp(ctx, name)
-	problem := ""
+	var now Status
+	problem, newer := "", ""
 	err := platform.Wait(ctx, limits.live, every, func(ctx context.Context) bool {
 		pods, err := m.pods(ctx)
 		if err != nil {
@@ -111,13 +117,25 @@ func (m Manager) waitFor(ctx context.Context, name, version string) error {
 			}
 			return false
 		}
-		s := describe(name, version, pods[name], func() string { return m.whyNoImage(ctx) })
-		problem = s.Problem
-		return s.Healthy
+		now = m.describe(ctx, name, version, pods[name])
+		problem = now.Problem
+		if now.Healthy {
+			return true
+		}
+		if tag, err := m.wanted(ctx, name); err == nil && tag != version && tag != from {
+			newer = tag
+		}
+		return newer != ""
 	})
+	if newer != "" {
+		return fmt.Errorf("the newer release %s arrived and replaces this rollback. Look at launchpad status %s", newer[:min(7, len(newer))], name)
+	}
 	if errors.Is(err, platform.ErrWaited) {
-		return fmt.Errorf("Git now names %s, but after %s it does not run: %s.\nTo go back further, run launchpad rollback %s again",
-			version[:min(7, len(version))], limits.live.Round(time.Second), problem, name)
+		text := fmt.Sprintf("Git now names %s, but after %s it does not run: %s", version[:min(7, len(version))], limits.live.Round(time.Second), problem)
+		if now.failing && !now.noImage {
+			text += ".\nTo go back further, run launchpad rollback " + name + " again"
+		}
+		return errors.New(text)
 	}
 	return err
 }

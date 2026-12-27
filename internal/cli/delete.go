@@ -13,7 +13,7 @@ func newDelete(r run.Runner) *cobra.Command {
 		Short: "Stop a service and archive its repository",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			m, err := manager(cmd, r, yes)
+			m, err := managerWithoutDocker(cmd, r, yes)
 			if err != nil {
 				return err
 			}

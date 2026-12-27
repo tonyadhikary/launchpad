@@ -23,6 +23,11 @@ func TestDeleteAsks(t *testing.T) {
 	if out, calls, err := runService(t, replies, "", "delete", "shop", "--yes"); err != nil || !archives(calls) || strings.Contains(out, "[y/N]") {
 		t.Errorf("--yes: %v, printed %s", err, out)
 	}
+	// Without Docker there is no cluster, and delete does not need one.
+	replies["docker version"], replies["/readyz"] = "error: not running", "error: connection refused"
+	if out, calls, err := runService(t, replies, "y\n", "delete", "shop"); err != nil || !archives(calls) || !strings.Contains(out, "launchpad up") {
+		t.Errorf("without Docker: %v, printed %s", err, out)
+	}
 	if _, _, err := runService(t, nil, "y\n", "delete"); err == nil {
 		t.Error("needs a name")
 	}

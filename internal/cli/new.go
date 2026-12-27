@@ -40,10 +40,17 @@ func newNew(r run.Runner) *cobra.Command {
 	return cmd
 }
 
-// manager prepares what every command for services needs.
+// manager prepares what the commands that need the cluster have in common.
 func manager(cmd *cobra.Command, r run.Runner, yes bool) (service.Manager, error) {
+	if err := cluster.CheckTools(cmd.Context(), r); err != nil {
+		return service.Manager{}, err
+	}
+	return managerWithoutDocker(cmd, r, yes)
+}
+
+func managerWithoutDocker(cmd *cobra.Command, r run.Runner, yes bool) (service.Manager, error) {
 	ctx := cmd.Context()
-	if err := cluster.CheckTools(ctx, r); err != nil {
+	if err := cluster.CheckInstalled(r); err != nil {
 		return service.Manager{}, err
 	}
 	owner, err := github.Login(ctx, r)

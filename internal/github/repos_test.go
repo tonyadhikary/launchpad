@@ -45,7 +45,10 @@ func TestErrorsAreNamed(t *testing.T) {
 		{"To get started with GitHub CLI, please run:  gh auth login", ErrSignedOut},
 		{"gh: does not match (HTTP 409)", ErrConflict},
 		{`Get "https://api.github.com/user": dial tcp: no such host`, ErrUnreachable},
-		{"gh: Server Error (HTTP 500)", nil},
+		{"gh: Server Error (HTTP 500)", ErrUnreachable},
+		{"read tcp 1.2.3.4: wsarecv: closed", ErrUnreachable},
+		{"unexpected EOF", ErrUnreachable},
+		{"gh: Forbidden (HTTP 403)", nil},
 	} {
 		c, _ := answers("gh api", "error: "+tc.text)
 		_, err := c.ReadFile(ctx, "shop", "a.txt")
@@ -57,7 +60,7 @@ func TestErrorsAreNamed(t *testing.T) {
 				t.Errorf("%q: errors.Is(%v) = %v", tc.text, n, errors.Is(err, n))
 			}
 		}
-		if tc.want == nil && !strings.Contains(err.Error(), "Server Error") {
+		if tc.want == nil && !strings.Contains(err.Error(), tc.text) {
 			t.Errorf("lost the reason: %v", err)
 		}
 	}

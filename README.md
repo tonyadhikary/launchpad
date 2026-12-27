@@ -173,7 +173,8 @@ go test -tags e2e ./e2e
 ## Remove everything
 
 `launchpad down` deletes the cluster. Then delete the token in your
-[GitHub settings](https://github.com/settings/tokens).
+[GitHub settings](https://github.com/settings/tokens). If you gave it a Discord webhook, delete that in the
+channel's settings too.
 
 ## More
 
