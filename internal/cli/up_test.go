@@ -30,11 +30,9 @@ type upResult struct {
 	err    error
 }
 
-// runUp runs the command against a pretend cluster. Replies are matched by a
-// part of the command line and come before the defaults.
-func runUp(t *testing.T, replies map[string]string, typed []string, args ...string) upResult {
+// fakeGitHub answers questions about tokens.
+func fakeGitHub(t *testing.T) {
 	t.Helper()
-	var res upResult
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		scopes, login := "read:packages", "Someone" // GitHub names ignore case
 		switch strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ") {
@@ -54,6 +52,14 @@ func runUp(t *testing.T, replies map[string]string, typed []string, args ...stri
 	old := upDeps
 	t.Cleanup(func() { upDeps = old })
 	upDeps.apiURL = api.URL
+}
+
+// runUp runs the command against a pretend cluster. Replies are matched by a
+// part of the command line and come before the defaults.
+func runUp(t *testing.T, replies map[string]string, typed []string, args ...string) upResult {
+	t.Helper()
+	var res upResult
+	fakeGitHub(t)
 	upDeps.waitForWeb = func(context.Context) error { res.waited = true; return nil }
 	if replies["offline"] != "" {
 		upDeps.apiURL = "http://127.0.0.1:1"

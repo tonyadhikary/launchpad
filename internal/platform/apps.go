@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/tonyadhikary/launchpad/internal/cluster"
 )
 
 const refreshAnnotation = "argocd.argoproj.io/refresh"
@@ -29,6 +31,17 @@ type application struct {
 		OperationState struct{ Phase, Message string }
 		Conditions     []struct{ Message string }
 	}
+}
+
+// Ready reports whether launchpad up has finished in a cluster that answers.
+func (p Platform) Ready(ctx context.Context) error {
+	if !cluster.Answers(ctx, p.Run) {
+		return errors.New("the cluster is not running. Run launchpad up first")
+	}
+	if _, err := p.kubectl(ctx, "", "get", "applicationset", "services", "-n", argoNamespace, "-o", "name"); err != nil {
+		return fmt.Errorf("the cluster is not complete. Run launchpad up first (%w)", err)
+	}
+	return nil
 }
 
 // RefreshApp makes Argo CD look at Git now. By itself it can take two minutes.
@@ -78,7 +91,7 @@ func (p Platform) Applications(ctx context.Context) ([]string, error) {
 // WaitForApp waits until Argo CD reports the application as synced and healthy.
 func (p Platform) WaitForApp(ctx context.Context, name string, timeout time.Duration) error {
 	last := "no answer yet"
-	err := Wait(ctx, timeout, func(ctx context.Context) bool {
+	err := Wait(ctx, timeout, pollEvery, func(ctx context.Context) bool {
 		ready, detail := p.appStatus(ctx, name)
 		// An answer cut short by the limit says nothing about the application.
 		if ctx.Err() == nil {
@@ -95,8 +108,8 @@ func (p Platform) WaitForApp(ctx context.Context, name string, timeout time.Dura
 // ErrWaited means that something did not happen in time.
 var ErrWaited = errors.New("it took too long")
 
-// Wait asks again and again until done says yes.
-func Wait(ctx context.Context, limit time.Duration, done func(context.Context) bool) error {
+// Wait asks again and again until done says yes, or fails with ErrWaited.
+func Wait(ctx context.Context, limit, every time.Duration, done func(context.Context) bool) error {
 	limited, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	for {
@@ -109,7 +122,7 @@ func Wait(ctx context.Context, limit time.Duration, done func(context.Context) b
 				return ctx.Err()
 			}
 			return ErrWaited
-		case <-time.After(pollEvery):
+		case <-time.After(every):
 		}
 	}
 }

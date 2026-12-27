@@ -52,7 +52,7 @@ func (p Platform) InstallServices(ctx context.Context) error {
 		return fmt.Errorf("reading the service list: %w", err)
 	}
 	missing := names
-	err = Wait(ctx, listLimit, func(ctx context.Context) bool {
+	err = Wait(ctx, listLimit, pollEvery, func(ctx context.Context) bool {
 		running, err := p.Applications(ctx)
 		if err != nil {
 			return false

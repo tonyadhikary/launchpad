@@ -9,7 +9,7 @@ import (
 	"github.com/tonyadhikary/launchpad/internal/run"
 )
 
-const Version = "0.1.1"
+const Version = "0.2.0"
 
 // NewRoot builds the launchpad command. Tests pass a fake runner.
 func NewRoot(r run.Runner, in io.Reader, out io.Writer) *cobra.Command {
@@ -22,6 +22,6 @@ func NewRoot(r run.Runner, in io.Reader, out io.Writer) *cobra.Command {
 	}
 	root.SetIn(in)
 	root.SetOut(out)
-	root.AddCommand(newUp(r), newDown(r))
+	root.AddCommand(newUp(r), newDown(r), newNew(r))
 	return root
 }
