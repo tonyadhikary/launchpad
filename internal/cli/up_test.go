@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,9 @@ import (
 const (
 	goodToken   = "ghp_notARealToken"
 	strongToken = "ghp_canDoTooMuch"
+	oldToken    = "ghp_expired"
+	otherToken  = "ghp_ofSomebodyElse"
+	webhook     = "https://discord.com/api/webhooks/1/verySecret"
 )
 
 type upResult struct {
@@ -32,12 +36,18 @@ func runUp(t *testing.T, replies map[string]string, typed []string, args ...stri
 	t.Helper()
 	var res upResult
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		scopes := "read:packages"
-		if strings.HasSuffix(r.Header.Get("Authorization"), strongToken) {
+		scopes, login := "read:packages", "Someone" // GitHub names ignore case
+		switch strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ") {
+		case strongToken:
 			scopes = "read:packages, repo"
+		case otherToken:
+			login = "stranger"
+		case oldToken:
+			w.WriteHeader(http.StatusUnauthorized)
+			return
 		}
 		w.Header().Set("X-OAuth-Scopes", scopes)
-		_, _ = w.Write([]byte(`{"login":"someone"}`))
+		_, _ = w.Write([]byte(`{"login":"` + login + `"}`))
 	}))
 	t.Cleanup(api.Close)
 
@@ -45,6 +55,15 @@ func runUp(t *testing.T, replies map[string]string, typed []string, args ...stri
 	t.Cleanup(func() { upDeps = old })
 	upDeps.apiURL = api.URL
 	upDeps.waitForWeb = func(context.Context) error { res.waited = true; return nil }
+	if replies["offline"] != "" {
+		upDeps.apiURL = "http://127.0.0.1:1"
+	}
+	upDeps.checkWebhook = func(_ context.Context, address string) error {
+		if address != webhook {
+			return errors.New("this is not a Discord webhook")
+		}
+		return nil
+	}
 	upDeps.readSecret = func() (string, error) {
 		if res.asked >= len(typed) {
 			return "", errNoTerminal
@@ -56,7 +75,9 @@ func runUp(t *testing.T, replies map[string]string, typed []string, args ...stri
 	defaults := map[string]string{
 		"cluster list":           existing,
 		"config get-contexts":    "k3d-launchpad\n",
-		"gh api user":            "someone\n",
+		"gh api user":            `{"login":"someone"}`,
+		"contents/services":      "[]",
+		"get secret alertmana":   "secret/alertmanager-launchpad\n",
 		"gh api repos/":          "public\n",
 		"get secret ghcr":        "",
 		"helm status":            `{"info":{"status":"deployed"}}`,
@@ -66,14 +87,19 @@ func runUp(t *testing.T, replies map[string]string, typed []string, args ...stri
 	f := &run.Fake{Reply: func(c run.Cmd) (string, error) {
 		line := c.Name + " " + strings.Join(c.Args, " ")
 		for _, set := range []map[string]string{replies, defaults} {
-			for part, out := range set {
-				if strings.Contains(line, part) {
-					if text, isErr := strings.CutPrefix(out, "error: "); isErr {
-						return "", errors.New(text)
-					}
-					return out, nil
+			best := ""
+			for part := range set {
+				if strings.Contains(line, part) && len(part) > len(best) {
+					best = part
 				}
 			}
+			if best == "" {
+				continue
+			}
+			if text, isErr := strings.CutPrefix(set[best], "error: "); isErr {
+				return "", errors.New(text)
+			}
+			return set[best], nil
 		}
 		return "", nil
 	}}
@@ -89,7 +115,11 @@ func runUp(t *testing.T, replies map[string]string, typed []string, args ...stri
 	return res
 }
 
-const tokenStored = "secret/ghcr\n"
+// stored is the Secret that holds a token.
+func stored(token string) string {
+	docker := base64.StdEncoding.EncodeToString([]byte(`{"auths":{"ghcr.io":{"password":"` + token + `"}}}`))
+	return `{"data":{".dockerconfigjson":"` + docker + `"}}`
+}
 
 func TestUpOrder(t *testing.T) {
 	res := runUp(t, nil, []string{goodToken})
@@ -97,7 +127,7 @@ func TestUpOrder(t *testing.T) {
 		t.Fatal(res.err)
 	}
 	last := -1
-	for _, want := range []string{"docker version", "k3d cluster list", "get secret ghcr", "helm upgrade --install argocd", "get application monitoring", "wait applicationset"} {
+	for _, want := range []string{"docker version", "k3d cluster list", "get secret ghcr", "get secret alertmanager", "helm upgrade --install argocd", "get application monitoring", "annotate applicationset"} {
 		at := -1
 		for i, c := range res.calls {
 			if strings.Contains(c, want) {
@@ -124,7 +154,7 @@ func TestUpOrder(t *testing.T) {
 }
 
 func TestUpFailureSaysWhatNext(t *testing.T) {
-	res := runUp(t, map[string]string{"get secret ghcr": tokenStored, "get secret grafana-adm": "error: disk is full"}, nil)
+	res := runUp(t, map[string]string{"get secret ghcr": stored(goodToken), "get secret grafana-adm": "error: disk is full"}, nil)
 	if res.err == nil {
 		t.Fatal("expected an error")
 	}
@@ -139,11 +169,11 @@ func TestUpFailureSaysWhatNext(t *testing.T) {
 }
 
 func TestUpAsksForTokenOnce(t *testing.T) {
-	stored := map[string]string{"get secret ghcr": tokenStored}
-	if res := runUp(t, stored, []string{goodToken}); res.err != nil || res.asked != 0 {
+	have := map[string]string{"get secret ghcr": stored(goodToken)}
+	if res := runUp(t, have, []string{goodToken}); res.err != nil || res.asked != 0 {
 		t.Errorf("asked %d times, error %v", res.asked, res.err)
 	}
-	if res := runUp(t, stored, []string{goodToken}, "--new-token"); res.err != nil || res.asked != 1 {
+	if res := runUp(t, have, []string{goodToken}, "--new-token"); res.err != nil || res.asked != 1 {
 		t.Errorf("--new-token asked %d times, error %v", res.asked, res.err)
 	}
 }
@@ -202,10 +232,73 @@ func TestUpNeedsPublicRepositories(t *testing.T) {
 	}
 }
 
-// A stored token may have expired, and up cannot tell.
-func TestUpDoesNotPromiseStoredTokenWorks(t *testing.T) {
-	res := runUp(t, map[string]string{"get secret ghcr": tokenStored}, nil)
-	if res.err != nil || strings.Contains(res.output, "can download your images") || !strings.Contains(res.output, "--new-token") {
-		t.Errorf("error %v, output:\n%s", res.err, res.output)
+func TestUpExpiredToken(t *testing.T) {
+	res := runUp(t, map[string]string{"get secret ghcr": stored(oldToken)}, []string{goodToken})
+	if res.err != nil || res.asked != 1 || !strings.Contains(res.output, "wrong or expired") {
+		t.Errorf("asked %d times, error %v, output:\n%s", res.asked, res.err, res.output)
+	}
+	if !strings.Contains(res.stdin, goodToken) {
+		t.Error("did not store the new token")
+	}
+}
+
+func TestUpTokenOfOtherAccount(t *testing.T) {
+	res := runUp(t, nil, []string{otherToken, goodToken})
+	if res.err != nil || res.asked != 2 || !strings.Contains(res.output, "stranger") {
+		t.Errorf("asked %d times, error %v, output:\n%s", res.asked, res.err, res.output)
+	}
+	if strings.Contains(res.stdin, otherToken) {
+		t.Error("stored a token of another account")
+	}
+}
+
+func TestUpOfflineKeepsStoredToken(t *testing.T) {
+	res := runUp(t, map[string]string{"get secret ghcr": stored(goodToken), "offline": "yes"}, nil)
+	if res.err != nil || res.asked != 0 || !strings.Contains(res.output, "could not check") {
+		t.Errorf("asked %d times, error %v, output:\n%s", res.asked, res.err, res.output)
+	}
+}
+
+func TestUpSignIn(t *testing.T) {
+	for answer, want := range map[string]string{
+		"error: gh: Bad credentials (HTTP 401)":      "gh auth login",
+		"error: dial tcp: lookup api.github.com: no": "internet connection",
+	} {
+		res := runUp(t, map[string]string{"gh api user": answer}, nil)
+		if res.err == nil || !strings.Contains(res.err.Error(), want) {
+			t.Errorf("%s: got %v", answer, res.err)
+		}
+		if strings.Contains(want, "internet") && strings.Contains(res.err.Error(), "auth login") {
+			t.Error("tells people to sign in again while they are offline")
+		}
+	}
+}
+
+func TestUpAsksForWebhookOnce(t *testing.T) {
+	have := map[string]string{"get secret ghcr": stored(goodToken)}
+	if res := runUp(t, have, []string{webhook}); res.err != nil || res.asked != 0 {
+		t.Errorf("asked again: %d, %v", res.asked, res.err)
+	}
+	if res := runUp(t, have, []string{webhook}, "--new-webhook"); res.err != nil || !strings.Contains(res.stdin, webhook) {
+		t.Errorf("--new-webhook: %v", res.err)
+	}
+	have["get secret alertmana"] = ""
+	res := runUp(t, have, []string{"wrong", webhook})
+	if res.err != nil || res.asked != 2 || !strings.Contains(res.stdin, webhook) {
+		t.Errorf("asked %d times, %v", res.asked, res.err)
+	}
+	if strings.Contains(res.output+strings.Join(res.calls, "\n"), "verySecret") {
+		t.Error("the webhook is in the output or in the arguments")
+	}
+}
+
+func TestUpWithoutDiscord(t *testing.T) {
+	have := map[string]string{"get secret ghcr": stored(goodToken), "get secret alertmana": ""}
+	// Enter means no. Without a terminal nobody can answer, and alerts are optional.
+	for _, typed := range [][]string{{""}, nil} {
+		res := runUp(t, have, typed)
+		if res.err != nil || !strings.Contains(res.stdin, "alertmanager.yaml") || !strings.Contains(res.output, "--new-webhook") {
+			t.Errorf("%v: %v\n%s", typed, res.err, res.output)
+		}
 	}
 }

@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -67,6 +68,15 @@ func TestCheckRefuses(t *testing.T) {
 				t.Errorf("error leaks the token: %v", err)
 			}
 		})
+	}
+}
+
+func TestCheckTellsBadTokenFromBadConnection(t *testing.T) {
+	_, expired := Check(context.Background(), server(t, 401, nil), token)
+	_, down := Check(context.Background(), server(t, 503, nil), token)
+	_, offline := Check(context.Background(), "http://127.0.0.1:1", token)
+	if !errors.Is(expired, ErrBadToken) || !errors.Is(down, ErrCannotCheck) || !errors.Is(offline, ErrCannotCheck) {
+		t.Errorf("%v / %v / %v", expired, down, offline)
 	}
 }
 

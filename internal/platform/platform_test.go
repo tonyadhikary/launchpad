@@ -43,9 +43,9 @@ func find(f *run.Fake, part string) (int, run.Cmd) {
 
 func quick(t *testing.T) {
 	t.Helper()
-	old := pollEvery
-	pollEvery = time.Millisecond
-	t.Cleanup(func() { pollEvery = old })
+	oldEvery, oldLimit := pollEvery, listLimit
+	pollEvery, listLimit = time.Millisecond, 50*time.Millisecond
+	t.Cleanup(func() { pollEvery, listLimit = oldEvery, oldLimit })
 }
 
 func TestInstallArgoCDArgs(t *testing.T) {
@@ -191,6 +191,8 @@ func TestWaitForAppNeedsSyncedAndHealthy(t *testing.T) {
 		`{}`,
 		`{"status":{"sync":{"status":"OutOfSync"},"health":{"status":"Healthy"}}}`,
 		`{"status":{"sync":{"status":"Synced"},"health":{"status":"Progressing"}}}`,
+		// Argo CD removes the request once it has looked again. Until then the status is old.
+		`{"metadata":{"annotations":{"argocd.argoproj.io/refresh":"normal"}},` + healthyApp[1:],
 		healthyApp,
 	}
 	f := &run.Fake{}

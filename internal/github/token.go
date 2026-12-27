@@ -16,6 +16,13 @@ const (
 	wantScope = "read:packages"
 )
 
+var (
+	// ErrBadToken means that a new token is needed.
+	ErrBadToken = errors.New("GitHub says this token is wrong or expired")
+	// ErrCannotCheck says nothing about the token itself.
+	ErrCannotCheck = errors.New("GitHub could not check the token")
+)
+
 // Check returns the owner of a token that can read packages and do nothing
 // else. The token is stored in the cluster, so a more powerful one is refused.
 func Check(ctx context.Context, baseURL, token string) (string, error) {
@@ -29,16 +36,16 @@ func Check(ctx context.Context, baseURL, token string) (string, error) {
 	client := &http.Client{Timeout: 15 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("asking GitHub about the token: %w", err)
+		return "", fmt.Errorf("%w: %w", ErrCannotCheck, err)
 	}
 	defer resp.Body.Close()
 
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusUnauthorized:
-		return "", errors.New("GitHub says this token is wrong or expired")
+		return "", ErrBadToken
 	default:
-		return "", fmt.Errorf("GitHub could not check the token: %s", resp.Status)
+		return "", fmt.Errorf("%w: %s", ErrCannotCheck, resp.Status)
 	}
 
 	var extra []string

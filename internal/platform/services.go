@@ -3,10 +3,13 @@ package platform
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
+	"github.com/tonyadhikary/launchpad/internal/github"
 	"github.com/tonyadhikary/launchpad/internal/run"
 )
 
@@ -32,7 +35,7 @@ func (p Platform) CheckRepositories(ctx context.Context) error {
 }
 
 // InstallServices tells Argo CD to run every service in the launchpad-state
-// repository, and waits until it has read that list.
+// repository, and waits until it knows each of them.
 func (p Platform) InstallServices(ctx context.Context) error {
 	if !validOwner.MatchString(p.Owner) {
 		return fmt.Errorf("%q is not a GitHub user name", p.Owner)
@@ -41,15 +44,47 @@ func (p Platform) InstallServices(ctx context.Context) error {
 	if _, err := p.kubectl(ctx, manifest, "apply", "--server-side", "-f", "-"); err != nil {
 		return fmt.Errorf("adding the service list: %w", err)
 	}
-	_, err := p.kubectl(ctx, "", "wait", "applicationset/services", "-n", argoNamespace,
-		"--for=condition=ResourcesUpToDate", "--timeout=90s")
-	if err == nil {
-		return nil
-	}
-	reason, detailErr := p.kubectl(ctx, "", "get", "applicationset", "services", "-n", argoNamespace,
-		"-o", `jsonpath={.status.conditions[?(@.type=="ErrorOccurred")].message}`)
-	if detailErr != nil || strings.TrimSpace(reason) == "" {
+	names, err := github.Client{Run: p.Run, Owner: p.Owner}.Services(ctx)
+	if err != nil {
 		return fmt.Errorf("reading the service list: %w", err)
 	}
-	return fmt.Errorf("reading the service list from %s/launchpad-state: %s", p.Owner, strings.TrimSpace(reason))
+	if err := p.RefreshServiceList(ctx); err != nil {
+		return fmt.Errorf("reading the service list: %w", err)
+	}
+	missing := names
+	err = Wait(ctx, listLimit, func(ctx context.Context) bool {
+		running, err := p.Applications(ctx)
+		if err != nil {
+			return false
+		}
+		missing = slices.DeleteFunc(slices.Clone(names), func(n string) bool { return slices.Contains(running, n) })
+		return len(missing) == 0
+	})
+	if errors.Is(err, ErrWaited) {
+		if reason := p.ServiceListProblem(ctx); reason != "" {
+			return fmt.Errorf("reading the service list from %s/launchpad-state: %s", p.Owner, reason)
+		}
+		return fmt.Errorf("Argo CD did not start these services: %s", strings.Join(missing, ", "))
+	}
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if err := p.RetryIfFailed(ctx, name); err != nil {
+			return fmt.Errorf("checking %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// ServiceListProblem returns why Argo CD cannot read the list, or "".
+func (p Platform) ServiceListProblem(ctx context.Context) string {
+	reason, err := p.kubectl(ctx, "", "get", "applicationset", "services", "-n", argoNamespace,
+		"-o", `jsonpath={.status.conditions[?(@.type=="ErrorOccurred")]['status','message']}`)
+	// The condition is always there, and says False while all is well.
+	reason, isError := strings.CutPrefix(strings.TrimSpace(reason), "True ")
+	if err != nil || !isError {
+		return ""
+	}
+	return reason
 }

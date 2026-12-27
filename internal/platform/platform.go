@@ -4,6 +4,7 @@ package platform
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -32,12 +33,24 @@ func (p Platform) kubectl(ctx context.Context, stdin string, args ...string) (st
 	})
 }
 
-func (p Platform) HasPackageToken(ctx context.Context) (bool, error) {
-	out, err := p.kubectl(ctx, "", "get", "secret", packageSecret, "-n", servicesNamespace, "--ignore-not-found", "-o", "name")
+// StoredToken returns the token that downloads images, or "" when there is
+// none. Its errors do not contain what was read.
+func (p Platform) StoredToken(ctx context.Context) (string, error) {
+	out, err := p.kubectl(ctx, "", "get", "secret", packageSecret, "-n", servicesNamespace, "--ignore-not-found", "-o", "json")
 	if err != nil {
-		return false, fmt.Errorf("looking for the package token: %w", err)
+		return "", fmt.Errorf("looking for the GitHub token: %w", err)
 	}
-	return strings.TrimSpace(out) != "", nil
+	if strings.TrimSpace(out) == "" {
+		return "", nil
+	}
+	var secret struct{ Data map[string][]byte }
+	var docker struct {
+		Auths map[string]struct{ Password string }
+	}
+	if json.Unmarshal([]byte(out), &secret) != nil || json.Unmarshal(secret.Data[".dockerconfigjson"], &docker) != nil {
+		return "", errors.New("the stored GitHub token cannot be read. Replace it with launchpad up --new-token")
+	}
+	return docker.Auths["ghcr.io"].Password, nil
 }
 
 // StorePackageToken saves the token where services use it to download images.

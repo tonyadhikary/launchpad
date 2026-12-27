@@ -4,7 +4,6 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -20,9 +19,6 @@ const (
 
 //go:embed manifests/argocd-values.yaml
 var argoValues string
-
-// pollEvery is a variable so that tests do not have to wait.
-var pollEvery = 3 * time.Second
 
 func (p Platform) helm(ctx context.Context, stdin string, timeout time.Duration, args ...string) (string, error) {
 	return p.Run.Run(ctx, run.Cmd{
@@ -79,70 +75,4 @@ func (p Platform) argoInterrupted(ctx context.Context) (bool, error) {
 	}
 	status := release.Info.Status
 	return strings.HasPrefix(status, "pending-") || status == "uninstalling", nil
-}
-
-// WaitForApp waits until Argo CD reports the application as synced and healthy.
-func (p Platform) WaitForApp(ctx context.Context, name string, timeout time.Duration) error {
-	limited, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	last := "no answer yet"
-	for {
-		ready, detail := p.appStatus(limited, name)
-		if ready {
-			return nil
-		}
-		// An answer cut short by the limit says nothing about the application.
-		if limited.Err() == nil {
-			last = detail
-		}
-		select {
-		case <-limited.Done():
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			return fmt.Errorf("%s was not ready after %s: %s", name, timeout, last)
-		case <-time.After(pollEvery):
-		}
-	}
-}
-
-func (p Platform) appStatus(ctx context.Context, name string) (ready bool, detail string) {
-	out, err := p.kubectl(ctx, "", "get", "application", name, "-n", argoNamespace, "-o", "json")
-	if err != nil {
-		return false, err.Error()
-	}
-	var app struct {
-		Status struct {
-			Sync   struct{ Status string }
-			Health struct{ Status, Message string }
-			// The result of the last attempt to change the cluster.
-			OperationState struct{ Phase, Message string }
-			Conditions     []struct{ Message string }
-		}
-	}
-	if err := json.Unmarshal([]byte(out), &app); err != nil {
-		return false, errors.Join(errors.New("unreadable status"), err).Error()
-	}
-	s := app.Status
-	if s.Sync.Status == "Synced" && s.Health.Status == "Healthy" {
-		return true, ""
-	}
-	parts := []string{fmt.Sprintf("sync %s, health %s", orUnknown(s.Sync.Status), orUnknown(s.Health.Status))}
-	if s.Health.Message != "" {
-		parts = append(parts, s.Health.Message)
-	}
-	if s.OperationState.Phase != "Succeeded" && s.OperationState.Message != "" {
-		parts = append(parts, s.OperationState.Message)
-	}
-	for _, c := range s.Conditions {
-		parts = append(parts, c.Message)
-	}
-	return false, strings.Join(parts, ". ")
-}
-
-func orUnknown(s string) string {
-	if s == "" {
-		return "unknown"
-	}
-	return s
 }

@@ -15,9 +15,13 @@ spec:
     helm:
       releaseName: monitoring
       valuesObject:
-        # Stage 2 turns alerts on.
+        # Launchpad writes these settings, because they contain the Discord address.
         alertmanager:
-          enabled: false
+          enabled: true
+          alertmanagerSpec:
+            useExistingSecret: true
+            configSecret: alertmanager-launchpad
+        # Services bring their own alerts.
         defaultRules:
           create: false
         # k3s does not expose these parts of Kubernetes.

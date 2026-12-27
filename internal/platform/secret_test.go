@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -54,23 +55,30 @@ func TestStoreUsesStdin(t *testing.T) {
 	}
 }
 
-func TestHasPackageToken(t *testing.T) {
-	cases := []struct {
-		name, out string
-		err       error
-		want      bool
+func TestStoredToken(t *testing.T) {
+	docker := base64.StdEncoding.EncodeToString([]byte(`{"auths":{"ghcr.io":{"username":"someone","password":"` + token + `"}}}`))
+	for name, tc := range map[string]struct {
+		out  string
+		err  error
+		want string
 	}{
-		{"stored", "secret/ghcr\n", nil, true},
-		{"not stored", "", nil, false},
-		{"cluster unreachable", "", errors.New("connection refused"), false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			f := &run.Fake{Reply: func(run.Cmd) (string, error) { return tc.out, tc.err }}
-			got, err := (Platform{Run: f}).HasPackageToken(context.Background())
-			if got != tc.want || (err != nil) != (tc.err != nil) {
-				t.Errorf("got %v, %v", got, err)
+		"stored":              {out: `{"data":{".dockerconfigjson":"` + docker + `"}}`, want: token},
+		"not stored":          {},
+		"cluster unreachable": {err: errors.New("connection refused")},
+		"unreadable":          {out: `{"data":{".dockerconfigjson":"` + docker[:40] + `!"}}`, err: errors.New("x")},
+	} {
+		f := &run.Fake{Reply: func(run.Cmd) (string, error) {
+			if name == "unreadable" {
+				return tc.out, nil
 			}
-		})
+			return tc.out, tc.err
+		}}
+		got, err := (Platform{Run: f}).StoredToken(context.Background())
+		if got != tc.want || (err != nil) != (tc.err != nil) {
+			t.Errorf("%s: found one: %v, %v", name, got != "", err)
+		}
+		if err != nil && strings.Contains(err.Error(), docker[:20]) {
+			t.Errorf("%s: the error contains the secret", name)
+		}
 	}
 }

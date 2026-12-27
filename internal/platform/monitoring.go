@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -41,6 +42,9 @@ func (p Platform) InstallMonitoring(ctx context.Context) error {
 		return fmt.Errorf("adding the dashboard: %w", err)
 	}
 	if _, err := p.kubectl(ctx, monitoringApp, "apply", "--server-side", "-f", "-"); err != nil {
+		return fmt.Errorf("installing monitoring: %w", err)
+	}
+	if err := errors.Join(p.RefreshApp(ctx, "monitoring"), p.RetryIfFailed(ctx, "monitoring")); err != nil {
 		return fmt.Errorf("installing monitoring: %w", err)
 	}
 	return p.WaitForApp(ctx, "monitoring", 10*time.Minute)

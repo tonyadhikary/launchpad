@@ -148,19 +148,6 @@ func TestCheckToolsDockerClosed(t *testing.T) {
 	}
 }
 
-func TestCheckToolsNotSignedIn(t *testing.T) {
-	f := &run.Fake{Reply: func(c run.Cmd) (string, error) {
-		if line(c) == "gh auth status" {
-			return "", errors.New("exit status 1")
-		}
-		return "", nil
-	}}
-	err := CheckTools(context.Background(), f)
-	if err == nil || !strings.Contains(err.Error(), "gh auth login") {
-		t.Errorf("got %v", err)
-	}
-}
-
 func TestCheckPortTaken(t *testing.T) {
 	// Windows lets a program bind 127.0.0.1 while another holds the same port
 	// on every address, so both cases need checking.

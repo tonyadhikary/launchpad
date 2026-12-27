@@ -40,7 +40,7 @@ var tools = []struct{ name, wingetID string }{
 }
 
 // CheckTools reports every missing program at once, then checks that Docker
-// responds and that the GitHub CLI is signed in.
+// responds.
 func CheckTools(ctx context.Context, r run.Runner) error {
 	var missing []string
 	for _, t := range tools {
@@ -51,13 +51,7 @@ func CheckTools(ctx context.Context, r run.Runner) error {
 	if len(missing) > 0 {
 		return fmt.Errorf("these programs are missing. Install them, then open a new terminal:\n%s", strings.Join(missing, "\n"))
 	}
-	if err := CheckDocker(ctx, r); err != nil {
-		return err
-	}
-	if _, err := r.Run(ctx, run.Cmd{Name: "gh", Args: []string{"auth", "status"}, Timeout: 10 * time.Second}); err != nil {
-		return fmt.Errorf("the GitHub CLI is not signed in. Run: gh auth login -s workflow (%w)", err)
-	}
-	return nil
+	return CheckDocker(ctx, r)
 }
 
 // CheckDocker must come before any k3d command, because k3d hangs when
@@ -204,15 +198,23 @@ func hasContext(ctx context.Context, r run.Runner) (bool, error) {
 	return slices.Contains(strings.Fields(out), Context), nil
 }
 
+// Answers reports whether Kubernetes answers now, without waiting for it.
+func Answers(ctx context.Context, r run.Runner) bool {
+	_, err := r.Run(ctx, readyz)
+	return err == nil
+}
+
+var readyz = run.Cmd{
+	Name:    "kubectl",
+	Args:    []string{"--context", Context, "get", "--raw", "/readyz"},
+	Timeout: 5 * time.Second,
+}
+
 func waitForAPI(ctx context.Context, r run.Runner) error {
 	limited, cancel := context.WithTimeout(ctx, apiLimit)
 	defer cancel()
 	for {
-		_, err := r.Run(limited, run.Cmd{
-			Name:    "kubectl",
-			Args:    []string{"--context", Context, "get", "--raw", "/readyz"},
-			Timeout: 5 * time.Second,
-		})
+		_, err := r.Run(limited, readyz)
 		if err == nil {
 			return nil
 		}
