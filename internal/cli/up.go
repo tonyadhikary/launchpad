@@ -77,6 +77,7 @@ func up(cmd *cobra.Command, r run.Runner, newToken, newWebhook bool) error {
 		{"Checking the alert settings", "Alert settings stored", func() error { return ensureWebhook(cmd, p, newWebhook) }},
 		{"Installing Argo CD", "Argo CD is ready", func() error { return p.InstallArgoCD(ctx) }},
 		{"Installing monitoring (the first time takes several minutes)", "Prometheus and Grafana are ready", func() error { return p.InstallMonitoring(ctx) }},
+		{"Installing Argo Rollouts", "Argo Rollouts is ready", func() error { return p.InstallRollouts(ctx) }},
 		{"Adding your services", "Argo CD is watching your services", func() error { return p.InstallServices(ctx) }},
 		{"Waiting for the web addresses", "Web addresses answer", func() error { return upDeps.waitForWeb(ctx) }},
 	}
@@ -151,9 +152,13 @@ func checkToken(ctx context.Context, p platform.Platform, token string) (string,
 func ensureWebhook(cmd *cobra.Command, p platform.Platform, replace bool) error {
 	ctx := cmd.Context()
 	if !replace {
-		stored, err := p.HasAlertSettings(ctx)
-		if err != nil || stored {
+		address, stored, err := p.StoredWebhook(ctx)
+		if err != nil {
 			return err
+		}
+		if stored {
+			// This version of Launchpad may send other alerts than the last one.
+			return p.StoreAlertSettings(ctx, address)
 		}
 	}
 	cmd.Print(`

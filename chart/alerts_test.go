@@ -62,24 +62,31 @@ tests:
       - {series: 'http_requests_total{service="demo-shop",status="500"}', values: "0+1x20"}
     alert_rule_test:
       - {eval_time: 10m, alertname: ServiceFailing, exp_alerts: []}
+  - name: only the new version fails, which Discord hears about once, when it is undone
+    interval: 1m
+    input_series:
+      - {series: 'http_requests_total{service="demo-shop",role="canary",status="500"}', values: "0+60x20"}
+      - {series: 'http_requests_total{service="demo-shop",role="stable",status="200"}', values: "0+60x20"}
+    alert_rule_test:
+      - {eval_time: 10m, alertname: ServiceFailing, exp_alerts: []}
   - name: another service fails
     interval: 1m
     input_series:
       - {series: 'http_requests_total{service="other",status="500"}', values: "0+60x20"}
-      - {series: 'kube_deployment_status_replicas_available{namespace="services",deployment="other"}', values: "0x20"}
+      - {series: 'rollout_info_replicas_available{name="other"}', values: "0x20"}
     alert_rule_test:
       - {eval_time: 10m, alertname: ServiceFailing, exp_alerts: []}
       - {eval_time: 10m, alertname: ServiceDown, exp_alerts: []}
   - name: no copy runs
     interval: 30s
     input_series:
-      - {series: 'kube_deployment_status_replicas_available{namespace="services",deployment="demo-shop"}', values: "2x4 0x20"}
+      - {series: 'rollout_info_replicas_available{name="demo-shop"}', values: "2x4 0x20"}
     alert_rule_test:
       - {eval_time: 3m30s, alertname: ServiceDown, exp_alerts: []}
       - eval_time: 6m
         alertname: ServiceDown
         exp_alerts:
-          - exp_labels: {service: demo-shop, severity: critical, namespace: services, deployment: demo-shop}
+          - exp_labels: {service: demo-shop, severity: critical}
             exp_annotations: {summary: "demo-shop is down: no copy of it is running"}
 `
 

@@ -10,6 +10,8 @@ metadata:
     # The message about an undone release names these limits.
     launchpad-max-failures: {{ .Values.release.maxFailures | quote }}
     launchpad-max-seconds: {{ .Values.release.maxSeconds | quote }}
+    # Launchpad sets up this message when it installs Argo Rollouts.
+    notifications.argoproj.io/subscribe.on-undone.alertmanager: ""
 spec:
   replicas: {{ .Values.replicas }}
   # Going back to a recent version skips the steps, because it has passed them.

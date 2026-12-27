@@ -83,7 +83,7 @@ func runUp(t *testing.T, replies map[string]string, typed []string, args ...stri
 		"config get-contexts":    "k3d-launchpad\n",
 		"gh api user":            `{"login":"someone"}`,
 		"contents/services":      "[]",
-		"get secret alertmana":   "secret/alertmanager-launchpad\n",
+		"get secret alertmana":   storedWebhook,
 		"gh api repos/":          "public\n",
 		"get secret ghcr":        "",
 		"helm status":            `{"info":{"status":"deployed"}}`,
@@ -121,6 +121,10 @@ func runUp(t *testing.T, replies map[string]string, typed []string, args ...stri
 	return res
 }
 
+// storedWebhook is the Secret with the alert settings, as 0.2.0 wrote it.
+var storedWebhook = `{"data":{"alertmanager.yaml":"` + base64.StdEncoding.EncodeToString([]byte(
+	`{"receivers":[{"name":"discord","discord_configs":[{"webhook_url":"`+webhook+`"}]}]}`)) + `"}}`
+
 // stored is the Secret that holds a token.
 func stored(token string) string {
 	docker := base64.StdEncoding.EncodeToString([]byte(`{"auths":{"ghcr.io":{"password":"` + token + `"}}}`))
@@ -133,7 +137,7 @@ func TestUpOrder(t *testing.T) {
 		t.Fatal(res.err)
 	}
 	last := -1
-	for _, want := range []string{"docker version", "k3d cluster list", "get secret ghcr", "get secret alertmanager", "helm upgrade --install argocd", "get application monitoring", "annotate applicationset"} {
+	for _, want := range []string{"docker version", "k3d cluster list", "get secret ghcr", "get secret alertmanager", "helm upgrade --install argocd", "get application monitoring", "helm upgrade --install argo-rollouts", "annotate applicationset"} {
 		at := -1
 		for i, c := range res.calls {
 			if strings.Contains(c, want) {
@@ -282,14 +286,19 @@ func TestUpSignIn(t *testing.T) {
 
 func TestUpAsksForWebhookOnce(t *testing.T) {
 	have := map[string]string{"get secret ghcr": stored(goodToken)}
-	if res := runUp(t, have, []string{webhook}); res.err != nil || res.asked != 0 {
+	// The settings are written anew, because each version of Launchpad may change them.
+	res := runUp(t, have, []string{webhook})
+	if res.err != nil || res.asked != 0 || !strings.Contains(res.stdin, webhook) || !strings.Contains(res.stdin, "ReleaseUndone") {
 		t.Errorf("asked again: %d, %v", res.asked, res.err)
+	}
+	if strings.Contains(res.output+strings.Join(res.calls, "\n"), "verySecret") {
+		t.Error("the stored webhook is in the output or in the arguments")
 	}
 	if res := runUp(t, have, []string{webhook}, "--new-webhook"); res.err != nil || !strings.Contains(res.stdin, webhook) {
 		t.Errorf("--new-webhook: %v", res.err)
 	}
 	have["get secret alertmana"] = ""
-	res := runUp(t, have, []string{"wrong", webhook})
+	res = runUp(t, have, []string{"wrong", webhook})
 	if res.err != nil || res.asked != 2 || !strings.Contains(res.stdin, webhook) {
 		t.Errorf("asked %d times, %v", res.asked, res.err)
 	}

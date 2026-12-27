@@ -103,7 +103,7 @@ func TestEveryCallNamesContext(t *testing.T) {
 	quick(t)
 	f := inCluster(map[string]string{"helm status": `{"info":{"status":"deployed"}}`, "get application": healthyApp})
 	p := Platform{Run: f}
-	if err := errors.Join(p.InstallArgoCD(context.Background()), p.InstallMonitoring(context.Background())); err != nil {
+	if err := errors.Join(p.InstallArgoCD(context.Background()), p.InstallRollouts(context.Background()), p.InstallMonitoring(context.Background())); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range f.Calls {
@@ -210,6 +210,9 @@ func TestManifestsKeepImportantSettings(t *testing.T) {
 	for _, tc := range []struct{ name, manifest, want, why string }{
 		{"monitoring", monitoringApp, "org_role: Viewer", "people without a login must not change Grafana"},
 		{"monitoring", monitoringApp, "serviceMonitorSelectorNilUsesHelmValues: false", "Prometheus would ignore the services"},
+		{"monitoring", monitoringApp, "podMonitorSelectorNilUsesHelmValues: false", "Prometheus would ignore the services"},
+		{"services", servicesList, "PruneLast=true", "a service would lose its address for a moment when the chart changes"},
+		{"rollouts", rolloutsValues, "keepCRDs: true", "removing Argo Rollouts would remove every service"},
 		{"services", servicesList, "selfHeal: true", "changes made in the cluster would stay"},
 		{"services", servicesList, "prune: true", "removed parts would keep running"},
 	} {
@@ -249,7 +252,7 @@ func TestDashboardIsValid(t *testing.T) {
 	for _, p := range d.Panels {
 		titles = append(titles, p.Title)
 	}
-	want := []string{"Requests per second", "Failed requests", "Response time, 95th percentile", "Running version"}
+	want := []string{"Requests per second", "Failed requests", "Response time, 95th percentile", "Running version", "Requests by version", "Release progress"}
 	if d.UID != "launchpad-services" || !slices.Equal(titles, want) {
 		t.Errorf("uid %q, panels %q", d.UID, titles)
 	}

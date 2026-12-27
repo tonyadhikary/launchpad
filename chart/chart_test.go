@@ -223,6 +223,10 @@ func TestReleaseSettings(t *testing.T) {
 	notes := at(t, render(t, "--set-json", "release.maxFailures=0.1")["Rollout"], "metadata", "annotations")
 	want(t, "0.1", at(t, notes, "launchpad-max-failures"))
 	want(t, "0.5", at(t, notes, "launchpad-max-seconds"))
+	// Asks Argo Rollouts to tell Alertmanager. The names are in rollouts-values.yaml.
+	if _, there := notes.(manifest)["notifications.argoproj.io/subscribe.on-undone.alertmanager"]; !there {
+		t.Error("nobody hears about an undone release")
+	}
 }
 
 func TestVersionPassed(t *testing.T) {

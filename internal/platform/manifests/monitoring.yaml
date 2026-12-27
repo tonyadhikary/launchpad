@@ -42,6 +42,7 @@ spec:
           prometheusSpec:
             retention: 2d
             # Watch every service in the cluster, not only this chart's own.
+            podMonitorSelectorNilUsesHelmValues: false
             serviceMonitorSelectorNilUsesHelmValues: false
             ruleSelectorNilUsesHelmValues: false
         grafana:

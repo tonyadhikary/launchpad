@@ -37,5 +37,8 @@ spec:
         automated:
           prune: true
           selfHeal: true
+        syncOptions:
+          # When the chart changes, the new parts must work before the old ones go.
+          - PruneLast=true
         retry:
           limit: 5

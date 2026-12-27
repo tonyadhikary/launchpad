@@ -9,11 +9,12 @@ spec:
     - name: {{ .Values.name }}
       rules:
         # On a quiet service one failed request is a large share, so a few requests raise no alarm.
+        # The checks of a release judge the new version, so it is left out here.
         - alert: ServiceFailing
           expr: |
-            sum(rate(http_requests_total{service="{{ .Values.name }}",status=~"5.."}[5m]))
-              / sum(rate(http_requests_total{service="{{ .Values.name }}"}[5m])) > 0.05
-            and sum(increase(http_requests_total{service="{{ .Values.name }}"}[5m])) > 10
+            sum(rate(http_requests_total{service="{{ .Values.name }}",role!="canary",status=~"5.."}[5m]))
+              / sum(rate(http_requests_total{service="{{ .Values.name }}",role!="canary"}[5m])) > 0.05
+            and sum(increase(http_requests_total{service="{{ .Values.name }}",role!="canary"}[5m])) > 10
           for: 1m
           labels:
             service: {{ .Values.name }}
@@ -21,7 +22,7 @@ spec:
           annotations:
             summary: {{ printf "%s: {{ $value | humanizePercentage }} of requests failed in the last 5 minutes" .Values.name | quote }}
         - alert: ServiceDown
-          expr: kube_deployment_status_replicas_available{namespace="services",deployment="{{ .Values.name }}"} == 0
+          expr: sum(rollout_info_replicas_available{name="{{ .Values.name }}"}) == 0
           for: 2m
           labels:
             service: {{ .Values.name }}

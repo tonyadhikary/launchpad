@@ -1,0 +1,60 @@
+# Removing the program must not remove the services.
+installCRDs: true
+keepCRDs: true
+controller:
+  replicas: 1
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+notifications:
+  # Alertmanager passes the message on to Discord, so only it knows the address.
+  notifiers:
+    service.webhook.alertmanager: |
+      url: http://monitoring-kube-prometheus-alertmanager.monitoring:9093/api/v2/alerts
+      headers:
+        - name: Content-Type
+          value: application/json
+  triggers:
+    trigger.on-undone: |
+      - when: rollout.status.abort == true
+        oncePer: rollout.status.abortedAt
+        send: [undone]
+  templates:
+    # A step's run has the label step-index: 1 follows "10%", 3 follows "50%".
+    template.undone: |
+      webhook:
+        alertmanager:
+          method: POST
+          body: |
+            {{- $name := .rollout.metadata.name }}
+            {{- $limits := .rollout.metadata.annotations }}
+            {{- $new := (index .rollout.spec.template.spec.containers 0).image | splitList ":" | last }}
+            {{- $old := "" }}
+            {{- $why := "" }}
+            {{- range .analysisRuns }}
+              {{- $run := .status }}
+              {{- $share := "10%" }}
+              {{- if eq (index .metadata.labels "step-index" | default "" | toString) "3" }}{{ $share = "50%" }}{{ end }}
+              {{- if eq ($run.phase | default "") "Error" }}
+                {{- $why = printf "Its checks could not run: %s" $run.message }}
+              {{- end }}
+              {{- range $run.metricResults }}
+                {{- $value := "" }}
+                {{- if .measurements }}{{ $value = (last .measurements).value | default "" | trimAll "[]\"" }}{{ end }}
+                {{- if eq .name "old-version" }}{{ $old = $value }}{{ end }}
+                {{- if and (eq .phase "Failed") (eq $run.phase "Failed") }}
+                  {{- if eq .name "failures" }}
+                    {{- $why = printf "%.0f%% of requests failed while it had %s of the traffic. The limit is %.3g%%." ($value | float64 | mulf 100) $share (index $limits "launchpad-max-failures" | float64 | mulf 100) }}
+                  {{- else if eq .name "slowness" }}
+                    {{- $why = printf "The slowest 5%% of requests took %.2g seconds or more while it had %s of the traffic. The limit is %s seconds." ($value | float64) $share (index $limits "launchpad-max-seconds") }}
+                  {{- else if eq .name "running" }}
+                    {{- $why = printf "It did not start, or it stopped. launchpad status %s says more." $name }}
+                  {{- end }}
+                {{- end }}
+              {{- end }}
+            {{- end }}
+            {{- $text := printf "%s: release %s was undone." $name (trunc 7 $new) }}
+            {{- if $old }}{{ $text = printf "%s %s keeps running." $text (trunc 7 $old) }}{{ end }}
+            {{- $text = printf "%s\n%s" $text ($why | default .rollout.status.message) }}
+            [{{ dict "labels" (dict "alertname" "ReleaseUndone" "service" $name "release" .rollout.status.currentPodHash) "annotations" (dict "summary" $text) | toJson }}]
