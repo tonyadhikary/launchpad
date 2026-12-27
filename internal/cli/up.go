@@ -58,16 +58,19 @@ func up(cmd *cobra.Command, r run.Runner, newToken bool) error {
 		doing, done string
 		do          func() error
 	}{
-		{"Checking this computer", "Tools and Docker are ready", func() error {
+		{"Checking this computer", "Tools, Docker and your repositories are ready", func() error {
 			if err := cluster.CheckTools(ctx, r); err != nil {
 				return err
 			}
 			login, err := r.Run(ctx, run.Cmd{Name: "gh", Args: []string{"api", "user", "--jq", ".login"}})
+			if err != nil {
+				return err
+			}
 			p.Owner = strings.TrimSpace(login)
-			return err
+			return p.CheckRepositories(ctx)
 		}},
 		{"Starting the cluster", "Cluster is running", func() error { return cluster.Ensure(ctx, r) }},
-		{"Checking the GitHub token", "The cluster can download your images", func() error { return ensureToken(cmd, p, newToken) }},
+		{"Checking the GitHub token", "A GitHub token is stored. If it has expired, run launchpad up --new-token", func() error { return ensureToken(cmd, p, newToken) }},
 		{"Installing Argo CD", "Argo CD is ready", func() error { return p.InstallArgoCD(ctx) }},
 		{"Installing monitoring (the first time takes several minutes)", "Prometheus and Grafana are ready", func() error { return p.InstallMonitoring(ctx) }},
 		{"Adding your services", "Argo CD is watching your services", func() error { return p.InstallServices(ctx) }},

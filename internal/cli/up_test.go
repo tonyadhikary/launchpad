@@ -22,6 +22,7 @@ type upResult struct {
 	stdin  string
 	output string
 	asked  int
+	waited bool
 	err    error
 }
 
@@ -43,7 +44,7 @@ func runUp(t *testing.T, replies map[string]string, typed []string, args ...stri
 	old := upDeps
 	t.Cleanup(func() { upDeps = old })
 	upDeps.apiURL = api.URL
-	upDeps.waitForWeb = func(context.Context) error { return nil }
+	upDeps.waitForWeb = func(context.Context) error { res.waited = true; return nil }
 	upDeps.readSecret = func() (string, error) {
 		if res.asked >= len(typed) {
 			return "", errNoTerminal
@@ -54,7 +55,9 @@ func runUp(t *testing.T, replies map[string]string, typed []string, args ...stri
 
 	defaults := map[string]string{
 		"cluster list":           existing,
+		"config get-contexts":    "k3d-launchpad\n",
 		"gh api user":            "someone\n",
+		"gh api repos/":          "public\n",
 		"get secret ghcr":        "",
 		"helm status":            `{"info":{"status":"deployed"}}`,
 		"get application moni":   `{"status":{"sync":{"status":"Synced"},"health":{"status":"Healthy"}}}`,
@@ -106,6 +109,12 @@ func TestUpOrder(t *testing.T) {
 			t.Errorf("%q was call %d, after call %d", want, at, last)
 		}
 		last = at
+	}
+	if !res.waited {
+		t.Error("printed the addresses before they answer")
+	}
+	if !strings.Contains(res.stdin, "github.com/someone/launchpad-state.git") {
+		t.Error("the service list is not the signed-in person's")
 	}
 	for _, want := range []string{"http://grafana.localhost:8080", "http://argocd.localhost:8080"} {
 		if !strings.Contains(res.output, want) {
@@ -176,5 +185,27 @@ func TestUpNeverPrintsToken(t *testing.T) {
 		if strings.Contains(everything, token) {
 			t.Error("a token is in the output or in the arguments")
 		}
+	}
+}
+
+func TestUpNeedsPublicRepositories(t *testing.T) {
+	for _, repo := range []string{"someone/launchpad", "someone/launchpad-state"} {
+		for _, answer := range []string{"private\n", "error: HTTP 404"} {
+			res := runUp(t, map[string]string{"gh api repos/" + repo + " ": answer}, []string{goodToken})
+			if res.err == nil || !strings.Contains(res.err.Error(), repo+" ") || !strings.Contains(res.err.Error(), "README") {
+				t.Errorf("%s %q: got %v", repo, answer, res.err)
+			}
+			if strings.Contains(strings.Join(res.calls, "\n"), "cluster") {
+				t.Errorf("%s: touched the cluster first", repo)
+			}
+		}
+	}
+}
+
+// A stored token may have expired, and up cannot tell.
+func TestUpDoesNotPromiseStoredTokenWorks(t *testing.T) {
+	res := runUp(t, map[string]string{"get secret ghcr": tokenStored}, nil)
+	if res.err != nil || strings.Contains(res.output, "can download your images") || !strings.Contains(res.output, "--new-token") {
+		t.Errorf("error %v, output:\n%s", res.err, res.output)
 	}
 }

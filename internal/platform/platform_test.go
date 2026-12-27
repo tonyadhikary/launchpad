@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -199,6 +200,35 @@ func TestWaitForAppNeedsSyncedAndHealthy(t *testing.T) {
 	}
 	if len(f.Calls) != len(answers) {
 		t.Errorf("stopped after %d answers, want %d", len(f.Calls), len(answers))
+	}
+}
+
+// These settings are easy to lose and nothing fails loudly without them.
+func TestManifestsKeepImportantSettings(t *testing.T) {
+	for _, tc := range []struct{ name, manifest, want, why string }{
+		{"monitoring", monitoringApp, "org_role: Viewer", "people without a login must not change Grafana"},
+		{"monitoring", monitoringApp, "serviceMonitorSelectorNilUsesHelmValues: false", "Prometheus would ignore the services"},
+		{"services", servicesList, "selfHeal: true", "changes made in the cluster would stay"},
+		{"services", servicesList, "prune: true", "removed parts would keep running"},
+	} {
+		if !strings.Contains(tc.manifest, tc.want) {
+			t.Errorf("%s lacks %q: %s", tc.name, tc.want, tc.why)
+		}
+	}
+}
+
+func TestDashboardUsesMetricsThatServicesHave(t *testing.T) {
+	known := []string{"http_requests_total", "http_request_duration_seconds_bucket", "app_info"}
+	used := regexp.MustCompile(`([a-z_]+)\{`).FindAllStringSubmatch(dashboard, -1)
+	seen := map[string]bool{}
+	for _, m := range used {
+		seen[m[1]] = true
+		if !slices.Contains(known, m[1]) {
+			t.Errorf("services do not have the metric %s", m[1])
+		}
+	}
+	if len(seen) != len(known) {
+		t.Errorf("found only %v", seen)
 	}
 }
 

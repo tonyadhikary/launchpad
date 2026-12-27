@@ -18,11 +18,14 @@ func newDown(r run.Runner) *cobra.Command {
 		Short: "Delete the local cluster",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			state, err := cluster.GetState(cmd.Context(), r)
+			if err := cluster.CheckDocker(cmd.Context(), r); err != nil {
+				return err
+			}
+			exists, err := cluster.Exists(cmd.Context(), r)
 			if err != nil {
 				return err
 			}
-			if state == cluster.Missing {
+			if !exists {
 				cmd.Println("Nothing to delete: there is no launchpad cluster.")
 				return nil
 			}

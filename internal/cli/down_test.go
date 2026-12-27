@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 
@@ -30,7 +31,7 @@ func runDown(t *testing.T, clusters, answer string, args ...string) (output stri
 	return out.String(), deleted
 }
 
-const existing = `[{"name":"launchpad","serversCount":1,"serversRunning":1}]`
+const existing = `[{"name":"launchpad","nodes":[{"role":"loadbalancer","State":{"Running":true}},{"role":"server","State":{"Running":true}}]}]`
 
 func TestDownAsksFirst(t *testing.T) {
 	cases := []struct {
@@ -57,6 +58,25 @@ func TestDownNoCluster(t *testing.T) {
 	out, deleted := runDown(t, `[]`, "")
 	if deleted || !strings.Contains(out, "Nothing to delete") {
 		t.Errorf("deleted = %v, output %q", deleted, out)
+	}
+}
+
+func TestDownExplainsDockerProblems(t *testing.T) {
+	for want, dockerErr := range map[string]error{
+		"Open Docker Desktop":          errors.New("cannot connect"),
+		"its engine is not responding": run.ErrTimeout,
+	} {
+		f := &run.Fake{Reply: func(c run.Cmd) (string, error) {
+			if c.Name == "docker" || c.Name == "k3d" {
+				return "", dockerErr
+			}
+			return "", nil
+		}}
+		root := NewRoot(f, strings.NewReader(""), &bytes.Buffer{})
+		root.SetArgs([]string{"down"})
+		if err := root.Execute(); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want %q, got %v", want, err)
+		}
 	}
 }
 

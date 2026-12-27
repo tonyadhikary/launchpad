@@ -28,11 +28,18 @@ type Cmd struct {
 }
 
 type Runner interface {
+	// Has reports whether a program is installed, without starting it.
+	Has(name string) bool
 	Run(ctx context.Context, c Cmd) (stdout string, err error)
 }
 
 // Exec runs programs for real.
 type Exec struct{}
+
+func (Exec) Has(name string) bool {
+	_, err := exec.LookPath(name)
+	return err == nil
+}
 
 func (Exec) Run(ctx context.Context, c Cmd) (string, error) {
 	timeout := c.Timeout

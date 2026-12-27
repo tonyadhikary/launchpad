@@ -44,8 +44,9 @@ flowchart LR
 
 ## Run it
 
-You need Windows with [Docker Desktop](https://www.docker.com/products/docker-desktop/) and
-[Go](https://go.dev/dl/) 1.23 or newer, about 5 GB of free memory, and these tools:
+You need Windows with [Docker Desktop](https://www.docker.com/products/docker-desktop/),
+[Git](https://git-scm.com/downloads/win) and [Go](https://go.dev/dl/) 1.23 or newer, about 5 GB of free memory, and
+these tools:
 
 ```powershell
 winget install -e --id k3d.k3d
@@ -53,10 +54,21 @@ winget install -e --id Helm.Helm
 winget install -e --id GitHub.cli
 ```
 
-Open a new terminal, sign in to GitHub, and start:
+**1. Make your own copies.** Launchpad runs what is in *your* GitHub account, so it needs public copies there:
+
+- Fork this repository and untick "Copy the main branch only", because the version tags are needed too.
+- Fork [launchpad-state](https://github.com/tonyadhikary/launchpad-state). In `services/demo-shop.yaml`, replace
+  `tonyadhikary` with your user name.
+- Fork [demo-shop](https://github.com/tonyadhikary/demo-shop) and turn on workflows in its Actions tab. Then replace
+  `tonyadhikary` in `deploy/values.yaml` and `.github/workflows/deploy.yml`, in one commit. That commit builds your
+  first image. Wait until its Deploy run has finished.
+
+**2. Start.** Open a new terminal, with your own user name in the second line:
 
 ```powershell
 gh auth login -s workflow
+git clone https://github.com/YOUR-NAME/launchpad.git
+cd launchpad
 go run . up
 ```
 
@@ -71,11 +83,6 @@ A token that can do more is refused. It is stored only in the cluster.
 | http://argocd.localhost:8080 | What is deployed. `up` prints how to get the password |
 
 All of them can be reached only from your own computer.
-
-**To run it from your own account,** copy this repository with its tags,
-[launchpad-state](https://github.com/tonyadhikary/launchpad-state) and
-[demo-shop](https://github.com/tonyadhikary/demo-shop). Replace `tonyadhikary` in `services/demo-shop.yaml`,
-`deploy/values.yaml` and `.github/workflows/deploy.yml`.
 
 | Command | What it does |
 |---|---|

@@ -79,3 +79,12 @@ func TestExecMissingProgram(t *testing.T) {
 		t.Errorf("got %v, want ErrNotFound", err)
 	}
 }
+
+func TestExecHas(t *testing.T) {
+	if !(Exec{}).Has("go") {
+		t.Error("did not find go, which runs this test")
+	}
+	if (Exec{}).Has("launchpad-no-such-program") {
+		t.Error("found a program that does not exist")
+	}
+}
