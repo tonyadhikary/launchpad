@@ -275,6 +275,16 @@ func (w *world) graphql(text string) (string, error) {
 	return asJSON(map[string]any{"data": map[string]any{"repository": map[string]any{"object": map[string]any{"history": map[string]any{"nodes": nodes}}}}}), nil
 }
 
+// release puts a new version into Git, as the workflow does. A reason means
+// that it never starts.
+func (w *world) release(name, tag, reason string) {
+	if reason != "" {
+		w.broken[tag] = reason
+	}
+	w.repos[name].setTag(tag)
+	w.update(name)
+}
+
 // sync does what Argo CD does: the cluster follows Git.
 func (w *world) sync() {
 	listed := map[string]bool{}
@@ -350,11 +360,25 @@ func (w *world) pods() string {
 		})
 	}
 	for name, version := range w.apps {
+		if w.repos[name] == nil {
+			continue
+		}
 		if version != "" {
 			add(name, version, true, map[string]any{"running": map[string]any{}})
 		}
 		if tag, _ := github.Tag(w.repos[name].files["deploy/values.yaml"]); tag != version {
-			add(name, tag, false, map[string]any{"waiting": map[string]any{"reason": w.broken[tag]}})
+			state := map[string]any{"waiting": map[string]any{"reason": w.broken[tag]}}
+			switch w.broken[tag] {
+			case "Starting":
+				state = map[string]any{"running": map[string]any{"startedAt": time.Now()}}
+			case "Unhealthy":
+				state = map[string]any{"running": map[string]any{"startedAt": time.Now().Add(-time.Hour)}}
+			case "Error":
+				state = map[string]any{"terminated": map[string]any{"reason": "Error"}}
+			case "NotApplied":
+				continue
+			}
+			add(name, tag, false, state)
 		}
 	}
 	return asJSON(map[string]any{"items": items})
