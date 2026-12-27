@@ -1,0 +1,5 @@
+# What Launchpad runs. The release workflow writes the tag; everything else is yours to edit.
+name: my-service
+image:
+  repository: ghcr.io/my-owner/my-service
+  tag: "" # written by the release workflow

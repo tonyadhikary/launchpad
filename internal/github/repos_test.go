@@ -113,7 +113,9 @@ func TestCommitFiles(t *testing.T) {
 				ExpectedHeadOid string
 				Message         struct{ Headline string }
 				Branch          struct{ RepositoryNameWithOwner, BranchName string }
-				FileChanges     struct{ Additions []struct{ Path, Contents string } }
+				FileChanges     struct {
+					Additions []struct{ Path, Contents string }
+				}
 			}
 		}
 	}

@@ -27,5 +27,33 @@ jobs:
             exit 1
           fi
       - run: go vet ./...
+      # These need a cluster, so here they are only checked, not run.
+      - run: go vet -tags e2e ./e2e
+      - uses: Azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
       - run: go test ./...
       - run: helm lint chart --values chart/testdata/demo-shop.yaml
+
+  template:
+    name: A new service passes its own tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: go run ./internal/tools/render payments-api new-service
+      - working-directory: new-service
+        run: |
+          pip install -r requirements-dev.txt
+          pip check
+          ruff check .
+          python -m pytest
+          docker build -t payments-api .

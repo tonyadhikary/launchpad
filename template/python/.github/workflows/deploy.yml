@@ -1,0 +1,21 @@
+name: Deploy
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    # The release and any rollback only change this folder. They must not start a new build.
+    paths-ignore: ["deploy/**"]
+
+permissions:
+  contents: write
+  packages: write
+
+# One release at a time, so that an older build cannot overtake a newer one.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  service:
+    uses: my-owner/launchpad/.github/workflows/service.yml@my-ref # v0.2.0
