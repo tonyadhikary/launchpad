@@ -89,15 +89,22 @@ func (m Manager) registered(ctx context.Context, name string) (github.File, bool
 		return file, false, fmt.Errorf("reading %s in %s: %w", entryPath(name), github.StateRepo, err)
 	}
 	if have != want {
-		return file, false, fmt.Errorf("%s in %s names the repository %s, not %s", entryPath(name), github.StateRepo, have.Repo, want.Repo)
+		return file, false, refuse("%s in %s names the repository %s, not %s", entryPath(name), github.StateRepo, have.Repo, want.Repo)
 	}
 	return file, true, nil
 }
 
+// refusal is a reason that trying again does not change.
+type refusal struct{ error }
+
+func (r refusal) Unwrap() error { return r.error }
+
+func refuse(format string, args ...any) error { return refusal{fmt.Errorf(format, args...)} }
+
 // step names what was being done when something fails, and what to do next.
 func step(doing, again string, err error) error {
-	if err == nil {
-		return nil
+	if errors.As(err, new(refusal)) || err == nil {
+		return err
 	}
 	return fmt.Errorf("%s failed: %w\n\nNothing needs cleaning up. Run %s again to continue", doing, err, again)
 }

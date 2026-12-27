@@ -75,7 +75,7 @@ func TestNewRecoversFromEveryFailure(t *testing.T) {
 				err := w.manager().New(ctx, shop)
 				if err != nil {
 					stopped++
-					if !strings.Contains(err.Error(), "launchpad new "+shop) {
+					if !strings.Contains(err.Error(), "launchpad new "+shop) && !strings.Contains(err.Error(), "Run launchpad up") {
 						t.Errorf("does not say what to do next: %v", err)
 					}
 				}
@@ -110,6 +110,9 @@ func TestNewRefuses(t *testing.T) {
 			err := w.manager().New(ctx, shop)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("got %v", err)
+			}
+			if err != nil && strings.Contains(err.Error(), "again to continue") {
+				t.Errorf("trying again would not help: %v", err)
 			}
 			if len(w.writes) > 0 {
 				t.Errorf("wrote %q", w.writes)

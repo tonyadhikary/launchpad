@@ -149,6 +149,9 @@ func TestRollbackRecoversFromEveryFailure(t *testing.T) {
 	if _, _, err := probe.manager().Rollback(ctx, "demo-shop"); err != nil {
 		t.Fatal(err)
 	}
+	if len(probe.calls) < 6 {
+		t.Fatalf("only %d calls, so this test proves little", len(probe.calls))
+	}
 	for n := 1; n <= len(probe.calls); n++ {
 		for _, late := range []bool{false, true} {
 			w := history(t, "A B")

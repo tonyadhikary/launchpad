@@ -22,6 +22,6 @@ func NewRoot(r run.Runner, in io.Reader, out io.Writer) *cobra.Command {
 	}
 	root.SetIn(in)
 	root.SetOut(out)
-	root.AddCommand(newUp(r), newDown(r), newNew(r), newStatus(r), newRollback(r))
+	root.AddCommand(newUp(r), newDown(r), newNew(r), newStatus(r), newRollback(r), newDelete(r))
 	return root
 }

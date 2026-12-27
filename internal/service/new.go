@@ -60,10 +60,10 @@ func (m Manager) New(ctx context.Context, name string) error {
 // checkNew refuses before anything is changed.
 func (m Manager) checkNew(ctx context.Context, name string) (exists bool, err error) {
 	if err := m.Platform.Ready(ctx); err != nil {
-		return false, err
+		return false, refusal{err}
 	}
 	if err := m.CheckToken(ctx); err != nil {
-		return false, err
+		return false, refusal{err}
 	}
 	if _, _, err := m.registered(ctx, name); err != nil {
 		return false, err
@@ -76,10 +76,10 @@ func (m Manager) checkNew(ctx context.Context, name string) (exists bool, err er
 		return false, err
 	}
 	if !repo.Ours {
-		return true, fmt.Errorf("you already have a repository %s, which Launchpad did not create. Choose another name", name)
+		return true, refuse("you already have a repository %s, which Launchpad did not create. Choose another name", name)
 	}
 	if repo.Archived {
-		return true, fmt.Errorf("%s was deleted earlier. Archived services keep their name, so choose another one", name)
+		return true, refuse("%s was deleted earlier. Archived services keep their name, so choose another one", name)
 	}
 	return true, nil
 }
