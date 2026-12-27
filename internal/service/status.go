@@ -17,8 +17,11 @@ import (
 // Status compares what Git asks for with what runs.
 type Status struct {
 	Name, Running, Wanted string // full versions, "" when there is none
-	Healthy               bool   // Wanted runs, and nothing else does
+	Healthy               bool   // Wanted runs, or it was rejected and the version before it runs
 	Problem               string // why not
+	Releasing             bool   // Wanted gets more traffic step by step, and Problem says how much
+	Rejected, Reason      string // the version that was undone, and why
+	Settings              bool   // the release changes only settings, not the version
 
 	failing bool // Wanted was tried and does not work, rather than being on its way
 	noImage bool // because its image cannot be downloaded
@@ -27,6 +30,7 @@ type Status struct {
 // pod is one copy of a service.
 type pod struct {
 	version string
+	hash    string // the release that it belongs to
 	ready   bool
 	problem string
 	noImage bool // the image could not be downloaded
@@ -54,13 +58,20 @@ func (m Manager) Status(ctx context.Context, name string) ([]Status, error) {
 	if err != nil {
 		return nil, err
 	}
+	releases, err := m.releases(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if releases == nil {
+		m.Say("This cluster cannot check new versions yet. Run launchpad up to add that.\n")
+	}
 	var all []Status
 	for _, n := range names {
 		wanted, err := m.wanted(ctx, n)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		s := m.describe(ctx, n, wanted, pods[n])
+		s := m.describe(ctx, n, wanted, pods[n], releases[n])
 		if err != nil {
 			s.Healthy, s.Problem = false, "its version in Git cannot be read: "+err.Error()
 		}
@@ -82,9 +93,12 @@ func (m Manager) wanted(ctx context.Context, name string) (string, error) {
 }
 
 // describe also asks Argo CD, which knows why there may be no pod at all.
-func (m Manager) describe(ctx context.Context, name, wanted string, pods []pod) Status {
-	s := describe(name, wanted, pods, func() string { return m.whyNoImage(ctx) })
+func (m Manager) describe(ctx context.Context, name, wanted string, pods []pod, rel *release) Status {
+	s := describe(name, wanted, pods, rel, func() string { return m.whyNoImage(ctx) })
 	started := slices.ContainsFunc(pods, func(p pod) bool { return p.version == wanted })
+	if rel != nil {
+		started = rel.newest == wanted
+	}
 	if wanted != "" && (s.Healthy || !started) {
 		if why := m.Platform.Refusal(ctx, name); why != "" {
 			s.Healthy, s.failing = false, !started
@@ -94,12 +108,20 @@ func (m Manager) describe(ctx context.Context, name, wanted string, pods []pod) 
 	return s
 }
 
-func describe(name, wanted string, pods []pod, whyNoImage func() string) Status {
+// describe does without a release in a cluster that has no Argo Rollouts.
+func describe(name, wanted string, pods []pod, rel *release, whyNoImage func() string) Status {
 	s := Status{Name: name, Wanted: wanted}
-	started, others := false, false
+	started, others, oldProblem := false, false, "it is still starting"
 	for _, p := range pods {
-		if p.version != wanted {
+		isNew := p.version == wanted
+		if rel != nil {
+			isNew = isNew && rel.newest == wanted && p.hash == rel.hash
+		}
+		if !isNew {
 			others = others || p.ready
+			if p.problem != "" {
+				oldProblem = p.problem
+			}
 			if p.ready && s.Running == "" {
 				s.Running = p.version
 			}
@@ -126,6 +148,38 @@ func describe(name, wanted string, pods []pod, whyNoImage func() string) Status 
 	switch {
 	case wanted == "":
 		s.Problem = "it has no version yet. Run launchpad new " + name + " to continue"
+	case rel != nil && rel.newest != wanted:
+		s.Problem = "Argo CD has not started it yet"
+	case rel != nil && rel.rejected:
+		s.Rejected, s.Settings, s.Reason = wanted, rel.sameVersion, rel.reason
+		if s.failing && !rel.measured {
+			s.Reason = s.Problem
+		}
+		s.Problem, s.failing = "", true
+		s.Running = ""
+		if others {
+			s.Running = rel.stable
+		} else {
+			s.Problem = oldProblem
+		}
+	case rel != nil && !rel.done && rel.stable != "":
+		s.Releasing, s.Settings = true, rel.sameVersion
+		if others {
+			s.Running = rel.stable
+		}
+		switch {
+		case s.failing:
+		case rel.waiting:
+			s.Problem = fmt.Sprintf("waiting at %d%%, because Prometheus gives no measurements", rel.share)
+		case rel.share > 0:
+			s.Problem = fmt.Sprintf("%d%% of the traffic", rel.share)
+		default:
+			s.Problem = "it is still starting"
+		}
+	case rel != nil && (!started || !rel.done) && s.Problem == "":
+		s.Problem = "it is still starting"
+	case rel != nil:
+		// Old copies stay for half a minute after a release.
 	case !started:
 		s.Problem = "Argo CD has not started it yet"
 	case others && s.Problem == "":
@@ -193,7 +247,7 @@ func (m Manager) pods(ctx context.Context) (map[string][]pod, error) {
 			continue
 		}
 		image := item.Spec.Containers[0].Image
-		p := pod{version: image[strings.LastIndex(image, ":")+1:]}
+		p := pod{version: tagOf(image), hash: item.Metadata.Labels[hashLabel]}
 		if len(item.Status.ContainerStatuses) > 0 {
 			c := item.Status.ContainerStatuses[0]
 			p.ready = c.Ready

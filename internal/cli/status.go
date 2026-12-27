@@ -38,11 +38,18 @@ func newStatus(r run.Runner) *cobra.Command {
 				} else {
 					cmd.Printf("%-*s   running %s   healthy\n", width, s.Name, short(s.Running))
 				}
+				release := short(s.Wanted)
+				if s.Settings {
+					release = "the new settings"
+				}
+				if s.Rejected != "" {
+					cmd.Printf("%*s   rejected %s: %s\n", width, "", release, s.Reason)
+				}
 				switch {
 				case s.Healthy:
-				case s.Wanted == "":
-					cmd.Printf("%*s   %s\n", width, "", s.Problem)
-				case s.Wanted == s.Running:
+				case s.Releasing:
+					cmd.Printf("%*s   releasing %s: %s\n", width, "", release, s.Problem)
+				case s.Wanted == "" || s.Wanted == s.Running || s.Rejected != "":
 					cmd.Printf("%*s   %s\n", width, "", s.Problem)
 				default:
 					cmd.Printf("%*s   waiting for %s: %s\n", width, "", short(s.Wanted), s.Problem)

@@ -54,10 +54,10 @@ func TestStatusNothingRuns(t *testing.T) {
 	}
 }
 
-// While one of two copies has moved to the new version, both answer.
+// Without Argo Rollouts, both versions answer while the copies are replaced.
 func TestStatusHalfUpdated(t *testing.T) {
 	pods := []pod{{version: "d1", ready: true}, {version: "d2", ready: true}, {version: "d2"}}
-	s := describe("demo-shop", "d2", pods, nil)
+	s := describe("demo-shop", "d2", pods, nil, nil)
 	if s.Running != "d2" || s.Healthy || !strings.Contains(s.Problem, "still starting") {
 		t.Errorf("got %+v", s)
 	}
@@ -67,7 +67,7 @@ func TestStatusHalfUpdated(t *testing.T) {
 // say more than the main fields do.
 func TestStatusOfUnusualPods(t *testing.T) {
 	item := func(status string) string {
-		return `{"metadata":{"labels":{"app.kubernetes.io/name":"demo-shop"}},"spec":{"containers":[{"image":"ghcr.io/someone/demo-shop:d1"}]},"status":` + status + `}`
+		return `{"metadata":{"labels":{"app.kubernetes.io/name":"demo-shop","rollouts-pod-template-hash":"h-d1"}},"spec":{"containers":[{"image":"ghcr.io/someone/demo-shop:d1"}]},"status":` + status + `}`
 	}
 	now := time.Now().Format(time.RFC3339)
 	for name, tc := range map[string]struct {

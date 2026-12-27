@@ -245,3 +245,80 @@ func TestRollbackRefuses(t *testing.T) {
 		t.Errorf("wrote %q", w.writes)
 	}
 }
+
+// passed are the checks of a version that went through every step.
+func passed(v string) []string {
+	return []string{checks(v, "", "Successful", "Run Terminated"), checks(v, "1", "Successful", ""), checks(v, "3", "Successful", "")}
+}
+
+func TestRollbackSkips(t *testing.T) {
+	rejected := []string{checks("B", "", "Successful", "Run Terminated"), checks("B", "1", "Failed", "")}
+	for name, tc := range map[string]struct {
+		runs []string
+		want string
+	}{
+		"rejected":                       {rejected, "A"},
+		"rejected at 50%":                {[]string{checks("B", "1", "Successful", ""), checks("B", "3", "Failed", "")}, "A"},
+		"never started":                  {[]string{checks("B", "", "Failed", "")}, "A"},
+		"replaced halfway":               {[]string{checks("B", "1", "Successful", ""), checks("B", "3", "Successful", "Run Terminated")}, "A"},
+		"passed":                         {passed("B"), "B"},
+		"passed, then its settings fail": {append(passed("B"), rejected...), "B"},
+		"unknown":                        {nil, "B"},
+	} {
+		w := history(t, "A B C")
+		w.runs = append(tc.runs, passed("C")...)
+		if _, to, err := w.manager().Rollback(ctx, "demo-shop"); err != nil || to != tc.want {
+			t.Errorf("%s: went to %s, %v", name, to, err)
+		}
+	}
+}
+
+func TestRollbackNothingLeft(t *testing.T) {
+	w := history(t, "A B C")
+	w.runs = []string{checks("A", "1", "Failed", ""), checks("B", "1", "Failed", "")}
+	_, _, err := w.manager().Rollback(ctx, "demo-shop")
+	if err == nil || !strings.Contains(err.Error(), "rejected") || len(w.writes) > 0 {
+		t.Errorf("got %v, wrote %q", err, w.writes)
+	}
+}
+
+// B was rejected or has a part of the traffic, and A still runs.
+func TestRollbackFromRelease(t *testing.T) {
+	for name, r := range map[string]fakeRelease{
+		"rejected":  {stable: "A", newest: "B", abort: true},
+		"releasing": {stable: "A", newest: "B", share: 10},
+	} {
+		w := history(t, "A B")
+		w.custom, w.pod = &r, []string{copyOf("A", readyCopy), copyOf("B", readyCopy)}
+		looks := 0
+		w.before = func(line string) {
+			if len(w.writes) == 0 || !strings.Contains(line, "get rollouts") {
+				return
+			}
+			if looks++; looks == 3 { // Argo CD needed a moment
+				w.custom = &fakeRelease{stable: "A", newest: "A"}
+			}
+		}
+		if _, to, err := w.manager().Rollback(ctx, "demo-shop"); err != nil || to != "A" || looks != 3 {
+			t.Errorf("%s: went to %s after %d looks, %v", name, to, looks, err)
+		}
+	}
+}
+
+// The old version may be too old to return to at once, so it is checked again.
+func TestRollbackIsRejected(t *testing.T) {
+	w := history(t, "A B C")
+	w.before = func(line string) {
+		if len(w.writes) > 0 {
+			w.custom = &fakeRelease{stable: "C", newest: "B", abort: true, message: "stopped"}
+			w.pod = []string{copyOf("C", readyCopy)}
+		}
+	}
+	_, _, err := w.manager().Rollback(ctx, "demo-shop")
+	if err == nil || !strings.Contains(err.Error(), "rejected: stopped") || !strings.Contains(err.Error(), "launchpad rollback demo-shop") || !strings.Contains(err.Error(), "C keeps running") {
+		t.Errorf("got %v", err)
+	}
+	if _, to, _ := w.manager().Rollback(ctx, "demo-shop"); to != "A" {
+		t.Errorf("then went to %s", to)
+	}
+}

@@ -41,6 +41,12 @@ type world struct {
 	off     bool              // the cluster is stopped
 	extra   []string          // more pods, as kubectl prints them
 	refused string            // why Argo CD cannot use the settings
+	custom  *fakeRelease      // what Argo Rollouts knows of demo-shop, instead of a plain release
+	runs    []string          // the checks of earlier releases
+	pod     []string          // the pods of demo-shop, instead of those that follow from apps
+
+	rolloutsErr error // Argo Rollouts cannot be asked
+
 	calls   []string
 	writes  []string
 	failAt  int  // this call fails, counted from 1
@@ -348,6 +354,11 @@ func (w *world) kubectl(line string) (string, error) {
 				"conditions": []any{map[string]any{"type": "ComparisonError", "message": w.refused}, map[string]any{"type": "SharedResourceWarning", "message": "harmless"}}}}), nil
 		}
 		return `{"status":{"sync":{"status":"Synced"},"health":{"status":"` + health + `"}}}`, nil
+	case strings.Contains(line, "get rollouts,replicasets,analysisruns"):
+		if w.rolloutsErr != nil {
+			return "", w.rolloutsErr
+		}
+		return w.rollouts(), nil
 	case strings.Contains(line, "get pods"):
 		return w.pods(), nil
 	}
@@ -355,12 +366,36 @@ func (w *world) kubectl(line string) (string, error) {
 	return "", nil
 }
 
+// rollouts tells of a finished release for what runs, and of one that waits for
+// its first copy otherwise.
+func (w *world) rollouts() string {
+	items := slices.Clone(w.runs)
+	for name, runs := range w.apps {
+		if w.repos[name] == nil {
+			continue
+		}
+		newest, _ := github.Tag(w.repos[name].files["deploy/values.yaml"])
+		if w.broken[newest] == "NotApplied" {
+			newest = runs
+		}
+		r := fakeRelease{stable: runs, newest: newest}
+		if w.custom != nil {
+			r = *w.custom
+		}
+		items = append(items, r.items(name)...)
+	}
+	return `{"items":[` + strings.Join(items, ",") + `]}`
+}
+
 // pods lists a ready pod for what runs, and a waiting one for what does not start.
 func (w *world) pods() string {
+	if w.pod != nil {
+		return `{"items":[` + strings.Join(w.pod, ",") + `]}`
+	}
 	var items []any
 	add := func(name, version string, ready bool, state map[string]any) {
 		items = append(items, map[string]any{
-			"metadata": map[string]any{"labels": map[string]any{"app.kubernetes.io/name": name}},
+			"metadata": map[string]any{"labels": map[string]any{"app.kubernetes.io/name": name, "rollouts-pod-template-hash": "h-" + version}},
 			"spec":     map[string]any{"containers": []any{map[string]any{"image": "ghcr.io/someone/" + name + ":" + version}}},
 			"status":   map[string]any{"containerStatuses": []any{map[string]any{"ready": ready, "state": state}}},
 		})

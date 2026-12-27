@@ -37,8 +37,9 @@ func Previous(versions []string) (string, bool) {
 }
 
 // target chooses the version to go back to. Git does not know which versions
-// ever worked, but one that still runs did.
-func target(versions []string, now Status) (string, bool) {
+// ever worked, but one that still runs did, and the cluster remembers which of
+// the recent ones passed their checks.
+func target(versions []string, now Status, passed map[string]bool) (string, bool) {
 	kept := accepted(versions)
 	if len(kept) > 0 && slices.Contains(kept[:len(kept)-1], now.Running) {
 		return now.Running, true
@@ -48,7 +49,12 @@ func target(versions []string, now Status) (string, bool) {
 		// An earlier rollback is still on its way.
 		return now.Wanted, true
 	}
-	return Previous(versions)
+	for i := len(kept) - 2; i >= 0; i-- {
+		if ok, known := passed[kept[i]]; ok || !known {
+			return kept[i], true
+		}
+	}
+	return "", false
 }
 
 // Rollback goes back one version through Git, and waits until it runs.
@@ -81,9 +87,21 @@ func (m Manager) Rollback(ctx context.Context, name string) (from, to string, er
 	if err != nil {
 		return "", "", err
 	}
-	now := describe(name, from, pods[name], func() string { return "" })
-	to, ok := target(versions, now)
+	releases, err := m.releases(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	rel := releases[name]
+	var passed map[string]bool
+	if rel != nil {
+		passed = rel.passed
+	}
+	now := describe(name, from, pods[name], rel, func() string { return "" })
+	to, ok := target(versions, now, passed)
 	if !ok {
+		if _, earlier := Previous(versions); earlier {
+			return from, "", fmt.Errorf("every earlier version of %s was rejected by its checks, so nothing was changed", name)
+		}
 		return from, "", fmt.Errorf("there is no earlier version of %s to go back to", name)
 	}
 	if to != from {
@@ -102,8 +120,8 @@ func (m Manager) Rollback(ctx context.Context, name string) (from, to string, er
 	return from, to, m.waitFor(ctx, name, from, to)
 }
 
-// waitFor waits until every copy runs the version, or a newer release
-// replaces it.
+// waitFor waits until the version runs, was rejected by its checks, or was
+// replaced by a newer release.
 func (m Manager) waitFor(ctx context.Context, name, from, version string) error {
 	// Without this, Argo CD notices the change by itself within two minutes.
 	_ = m.Platform.RefreshApp(ctx, name)
@@ -111,15 +129,19 @@ func (m Manager) waitFor(ctx context.Context, name, from, version string) error 
 	problem, newer := "", ""
 	err := platform.Wait(ctx, limits.live, every, func(ctx context.Context) bool {
 		pods, err := m.pods(ctx)
+		var releases map[string]*release
+		if err == nil {
+			releases, err = m.releases(ctx)
+		}
 		if err != nil {
 			if ctx.Err() == nil {
 				problem = err.Error()
 			}
 			return false
 		}
-		now = m.describe(ctx, name, version, pods[name])
+		now = m.describe(ctx, name, version, pods[name], releases[name])
 		problem = now.Problem
-		if now.Healthy {
+		if now.Healthy || now.Rejected != "" {
 			return true
 		}
 		if tag, err := m.wanted(ctx, name); err == nil && tag != version && tag != from {
@@ -130,10 +152,18 @@ func (m Manager) waitFor(ctx context.Context, name, from, version string) error 
 	if newer != "" {
 		return fmt.Errorf("the newer release %s arrived and replaces this rollback. Look at launchpad status %s", newer[:min(7, len(newer))], name)
 	}
+	further := ".\nTo go back further, run launchpad rollback " + name + " again"
+	if err == nil && now.Rejected != "" {
+		text := fmt.Sprintf("Git now names %s, but it was rejected: %s", version[:min(7, len(version))], now.Reason)
+		if now.Running != "" {
+			text += fmt.Sprintf(". %s keeps running", now.Running[:min(7, len(now.Running))])
+		}
+		return errors.New(text + further)
+	}
 	if errors.Is(err, platform.ErrWaited) {
 		text := fmt.Sprintf("Git now names %s, but after %s it does not run: %s", version[:min(7, len(version))], limits.live.Round(time.Second), problem)
 		if now.failing && !now.noImage {
-			text += ".\nTo go back further, run launchpad rollback " + name + " again"
+			text += further
 		}
 		return errors.New(text)
 	}
