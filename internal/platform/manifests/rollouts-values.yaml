@@ -16,8 +16,10 @@ notifications:
         - name: Content-Type
           value: application/json
   triggers:
+    # The second condition waits until Argo Rollouts has seen the newest settings.
+    # Otherwise the next release would be blamed for the last one.
     trigger.on-undone: |
-      - when: rollout.status.abort == true
+      - when: rollout.status.abort == true && int(rollout.status.observedGeneration) == int(rollout.metadata.generation)
         oncePer: rollout.status.abortedAt
         send: [undone]
   templates:

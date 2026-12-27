@@ -110,7 +110,9 @@ func TestMessage(t *testing.T) {
 	if !strings.Contains(n.Notifiers["service.webhook.alertmanager"], "http://monitoring-kube-prometheus-alertmanager.monitoring:9093/api/v2/alerts") {
 		t.Errorf("sends to %v", n.Notifiers)
 	}
-	if on := n.Triggers["trigger.on-undone"]; !strings.Contains(on, "rollout.status.abort == true") || !strings.Contains(on, "oncePer: rollout.status.abortedAt") {
+	if on := n.Triggers["trigger.on-undone"]; !strings.Contains(on, "rollout.status.abort == true") || !strings.Contains(on, "oncePer: rollout.status.abortedAt") ||
+		// Otherwise the next release is blamed for the last one.
+		!strings.Contains(on, "int(rollout.status.observedGeneration) == int(rollout.metadata.generation)") {
 		t.Errorf("sends when %v", n.Triggers)
 	}
 }
