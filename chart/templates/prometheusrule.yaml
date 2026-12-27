@@ -1,0 +1,30 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ .Values.name }}
+  labels:
+    app.kubernetes.io/name: {{ .Values.name }}
+spec:
+  groups:
+    - name: {{ .Values.name }}
+      rules:
+        # On a quiet service one failed request is a large share, so a few requests raise no alarm.
+        - alert: ServiceFailing
+          expr: |
+            sum(rate(http_requests_total{service="{{ .Values.name }}",status=~"5.."}[5m]))
+              / sum(rate(http_requests_total{service="{{ .Values.name }}"}[5m])) > 0.05
+            and sum(increase(http_requests_total{service="{{ .Values.name }}"}[5m])) > 10
+          for: 1m
+          labels:
+            service: {{ .Values.name }}
+            severity: warning
+          annotations:
+            summary: {{ printf "%s: {{ $value | humanizePercentage }} of requests failed in the last 5 minutes" .Values.name | quote }}
+        - alert: ServiceDown
+          expr: kube_deployment_status_replicas_available{namespace="services",deployment="{{ .Values.name }}"} == 0
+          for: 2m
+          labels:
+            service: {{ .Values.name }}
+            severity: critical
+          annotations:
+            summary: {{ printf "%s is down: no copy of it is running" .Values.name | quote }}

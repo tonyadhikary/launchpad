@@ -159,7 +159,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "count by (version) (app_info{service=\"$service\"})",
+          "expr": "count by (short) (label_replace(app_info{service=\"$service\"}, \"short\", \"$1\", \"version\", \"(.{7}).*\"))",
           "legendFormat": "",
           "instant": true,
           "format": "table"
@@ -173,7 +173,7 @@
               "Time": true
             },
             "renameByName": {
-              "version": "Version",
+              "short": "Version",
               "Value": "Copies running"
             }
           }

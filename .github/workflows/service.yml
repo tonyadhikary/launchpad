@@ -7,13 +7,13 @@ on:
 permissions: {}
 
 jobs:
-  build:
-    name: Test, build and scan
+  # Runs the service's own code and packages, so it may only read.
+  test:
+    name: Test
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     permissions:
       contents: read
-      packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,6 +27,21 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: ruff check .
       - run: python -m pytest
+
+  # May publish images. The service's code runs only inside the image build,
+  # which gets no credentials.
+  build:
+    name: Build and scan
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Choose the image name
         id: image
