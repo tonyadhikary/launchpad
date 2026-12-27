@@ -26,7 +26,7 @@
       "required": ["maxFailures", "maxSeconds", "startSeconds"],
       "properties": {
         "maxFailures": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 },
-        "maxSeconds": { "type": "number", "exclusiveMinimum": 0, "maximum": 5 },
+        "maxSeconds": { "description": "one of the limits that the services count by", "enum": [0.05, 0.1, 0.25, 0.5, 1, 2.5] },
         "startSeconds": { "type": "integer", "minimum": 10, "maximum": 600 }
       }
     },

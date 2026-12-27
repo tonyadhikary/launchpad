@@ -322,3 +322,64 @@ func TestRollbackIsRejected(t *testing.T) {
 		t.Errorf("then went to %s", to)
 	}
 }
+
+// Going back must be quick when the new version is bad, but the checks may only
+// be skipped for exactly what passed them.
+func TestRollbackPromotes(t *testing.T) {
+	failed := checks("B", "1", "Failed", "")
+	earlier := func(run string) string { return strings.Replace(run, `revision":"2"`, `revision":"1"`, 1) }
+	for name, tc := range map[string]struct {
+		newest string // what Git's settings make of B
+		runs   []string
+		want   bool
+	}{
+		"it passed":                                         {"B", passed("B"), true},
+		"it ran before there were checks":                   {"B", nil, true},
+		"its new checks have just begun":                    {"B", nil, true},
+		"it passed with other settings":                     {"B+", passed("B"), false},
+		"these settings of it were undone once":             {"B+", append(passed("B"), earlier(strings.ReplaceAll(failed, "h-B", "h-B+"))), false},
+		"undone once, though it passed with other settings": {"B", append(passed("B+"), earlier(failed)), false},
+	} {
+		w := history(t, "A B C")
+		w.runs = append(tc.runs, passed("C")...)
+		w.before = func(line string) {
+			if len(w.writes) > 0 && w.custom == nil {
+				if name == "its new checks have just begun" {
+					w.runs = append(w.runs, checks("B", "", "Running", ""))
+				}
+				w.custom = &fakeRelease{stable: "C", newest: tc.newest}
+				w.pod = []string{copyOf("C", readyCopy), copyOf(tc.newest, readyCopy)}
+			}
+		}
+		_, to, err := w.manager().Rollback(ctx, "demo-shop")
+		if to != "B" || tc.want != (len(w.promoted) == 1) || tc.want != (err == nil) {
+			t.Errorf("%s: to %s, skipped the checks for %v, %v", name, to, w.promoted, err)
+		}
+	}
+}
+
+// A version that was returned to without checks is as good as one that passed.
+func TestRollbackToOneReturnedTo(t *testing.T) {
+	w := history(t, "A B C")
+	w.runs = []string{checks("B", "", "Successful", "Run Terminated")}
+	w.returned["B"] = true
+	if _, to, err := w.manager().Rollback(ctx, "demo-shop"); err != nil || to != "B" {
+		t.Errorf("went to %s, %v", to, err)
+	}
+}
+
+// Rollback changes only the version, so it would keep the bad settings and
+// replace the good version.
+func TestRollbackOfSettings(t *testing.T) {
+	for name, r := range map[string]fakeRelease{
+		"rejected":  {stable: "B", newest: "B+", abort: true},
+		"releasing": {stable: "B", newest: "B+", share: 10},
+	} {
+		w := history(t, "A B")
+		w.custom, w.pod = &r, []string{copyOf("B", readyCopy)}
+		_, _, err := w.manager().Rollback(ctx, "demo-shop")
+		if err == nil || !strings.Contains(err.Error(), "deploy/values.yaml") || len(w.writes) > 0 {
+			t.Errorf("%s: %v, wrote %q", name, err, w.writes)
+		}
+	}
+}

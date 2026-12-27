@@ -170,7 +170,7 @@ func describe(name, wanted string, pods []pod, rel *release, whyNoImage func() s
 		switch {
 		case s.failing:
 		case rel.waiting:
-			s.Problem = fmt.Sprintf("waiting at %d%%, because Prometheus gives no measurements", rel.share)
+			s.Problem = fmt.Sprintf("waiting at %d%%, because there are no measurements yet", rel.share)
 		case rel.share > 0:
 			s.Problem = fmt.Sprintf("%d%% of the traffic", rel.share)
 		default:

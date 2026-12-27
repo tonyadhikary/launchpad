@@ -97,6 +97,10 @@ func (m Manager) Rollback(ctx context.Context, name string) (from, to string, er
 		passed = rel.passed
 	}
 	now := describe(name, from, pods[name], rel, func() string { return "" })
+	if now.Settings {
+		return from, "", fmt.Errorf("the newest release of %s changes only its settings, and rollback changes only the version. "+
+			"Undo the last change of %s in https://github.com/%s/%s instead", name, valuesFile, m.GitHub.Owner, name)
+	}
 	to, ok := target(versions, now, passed)
 	if !ok {
 		if _, earlier := Previous(versions); earlier {
@@ -143,6 +147,10 @@ func (m Manager) waitFor(ctx context.Context, name, from, version string) error 
 		problem = now.Problem
 		if now.Healthy || now.Rejected != "" {
 			return true
+		}
+		if rel := releases[name]; now.Releasing && rel.proven && rel.hash != "" {
+			// If this fails, the version goes through the checks again.
+			_ = m.Platform.Promote(ctx, name, rel.hash)
 		}
 		if tag, err := m.wanted(ctx, name); err == nil && tag != version && tag != from {
 			newer = tag

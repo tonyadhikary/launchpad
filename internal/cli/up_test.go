@@ -85,6 +85,7 @@ func runUp(t *testing.T, replies map[string]string, typed []string, args ...stri
 		"contents/services":      "[]",
 		"get secret alertmana":   storedWebhook,
 		"gh api repos/":          "public\n",
+		"launchpad/git/ref/tags": `{"ref":"refs/tags/v"}`,
 		"get secret ghcr":        "",
 		"helm status":            `{"info":{"status":"deployed"}}`,
 		"get application moni":   `{"status":{"sync":{"status":"Synced"},"health":{"status":"Healthy"}}}`,
@@ -239,6 +240,17 @@ func TestUpNeedsPublicRepositories(t *testing.T) {
 				t.Errorf("%s: touched the cluster first", repo)
 			}
 		}
+	}
+}
+
+// A fork that was updated on GitHub's website has the code, but not the tags.
+func TestUpNeedsVersionTag(t *testing.T) {
+	res := runUp(t, map[string]string{"someone/launchpad/git/ref/tags/v" + Version: "error: gh: Not Found (HTTP 404)"}, []string{goodToken})
+	if res.err == nil || !strings.Contains(res.err.Error(), "v"+Version) || !strings.Contains(res.err.Error(), "git push") {
+		t.Errorf("got %v", res.err)
+	}
+	if strings.Contains(strings.Join(res.calls, "\n"), "cluster") {
+		t.Error("touched the cluster first")
 	}
 }
 

@@ -161,12 +161,41 @@ func TestTrafficSteps(t *testing.T) {
 	want(t, "canary", at(t, c, "canaryMetadata", "labels", "role"))
 }
 
-func TestReturnsToRecentVersionAtOnce(t *testing.T) {
+// Argo Rollouts offers two shortcuts that would let a bad version through.
+func TestNoShortcuts(t *testing.T) {
 	spec := at(t, render(t)["Rollout"], "spec").(manifest)
-	want(t, 3.0, at(t, spec, "rollbackWindow", "revisions"))
-	// After a rejected release it can wait forever, so the check "running" does this.
-	if spec["progressDeadlineAbort"] != nil {
-		t.Error("uses progressDeadlineAbort")
+	for name, why := range map[string]string{
+		"rollbackWindow":        "it skips the checks for any older version, also for one that was undone",
+		"progressDeadlineAbort": "after a rejected release it can wait forever",
+	} {
+		if spec[name] != nil {
+			t.Errorf("uses %s, but %s", name, why)
+		}
+	}
+}
+
+// Someone who accepts a slower version raises the limit. That must start the
+// release again, and only a change to the copies does.
+func TestNewLimitStartsRelease(t *testing.T) {
+	copies := func(sets ...string) string {
+		text, err := yaml.Marshal(at(t, render(t, sets...)["Rollout"], "spec", "template"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(text)
+	}
+	for _, change := range []string{"release.maxSeconds=1", "release.maxFailures=0.1"} {
+		if copies() == copies("--set-json", change) {
+			t.Errorf("%s changes nothing", change)
+		}
+	}
+}
+
+// Argo Rollouts refuses a Rollout whose checks do not exist yet.
+func TestChecksComeFirst(t *testing.T) {
+	all := render(t)
+	for _, name := range []string{"demo-shop", "demo-shop-running"} {
+		want(t, "-1", at(t, all["AnalysisTemplate/"+name], "metadata", "annotations", "argocd.argoproj.io/sync-wave"))
 	}
 }
 
@@ -214,6 +243,7 @@ func TestServices(t *testing.T) {
 func TestReleaseSettings(t *testing.T) {
 	for _, bad := range []string{
 		`release.maxFailures=1`, `release.maxFailures=0`, `release.maxFailures="0.1"`, `release.maxSeconds=0`,
+		`release.maxSeconds=0.8`, `release.maxSeconds=5`, // the measurements only know some limits, up to 2.5
 		`release.startSeconds=5`, `release.other=1`, `probePaths=["/a b"]`, `probePaths=["/{{x}}"]`,
 	} {
 		if _, err := helm(t, append(slices.Clone(example), "--set-json", bad)...); err == nil {

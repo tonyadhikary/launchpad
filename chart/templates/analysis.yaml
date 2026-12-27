@@ -10,6 +10,9 @@ metadata:
   name: {{ .Values.name }}
   labels:
     app.kubernetes.io/name: {{ .Values.name }}
+  annotations:
+    # Before the Rollout, which is refused while its checks do not exist.
+    argocd.argoproj.io/sync-wave: "-1"
 spec:
   args:
     - name: hash
@@ -28,6 +31,24 @@ spec:
           query: |
             (sum(rate(http_requests_total{ {{- $new }},status=~"5.."}[30s])) or vector(0))
               / (sum(rate(http_requests_total{ {{- $new }}}[30s])) > 0)
+    # A broken page among many good answers, such as those to the requests that the
+    # checks send. Fewer than three failures in a minute can be chance.
+    - name: page
+      initialDelay: 15s
+      interval: 15s
+      count: 4
+      failureLimit: 1
+      consecutiveErrorLimit: 100000
+      successCondition: result[0] <= {{ .Values.release.maxFailures }}
+      provider:
+        prometheus:
+          address: {{ $prometheus }}
+          query: |
+            max(
+              sum by (path) (rate(http_requests_total{ {{- $new }},status=~"5.."}[1m]))
+                / sum by (path) (rate(http_requests_total{ {{- $new }}}[1m]))
+              and sum by (path) (increase(http_requests_total{ {{- $new }},status=~"5.."}[1m])) > 2.5
+            ) or 0 * (sum(rate(http_requests_total{ {{- $new }}}[30s])) > 0)
     - name: slowness
       initialDelay: 15s
       interval: 15s
@@ -50,6 +71,9 @@ metadata:
   name: {{ .Values.name }}-running
   labels:
     app.kubernetes.io/name: {{ .Values.name }}
+  annotations:
+    # Before the Rollout, which is refused while its checks do not exist.
+    argocd.argoproj.io/sync-wave: "-1"
 spec:
   args:
     - name: hash
@@ -75,7 +99,25 @@ spec:
           # The number of ready copies, or 0 if they had to be started again more than once.
           query: |
             sum(kube_replicaset_status_ready_replicas{namespace={{ .Release.Namespace | quote }},replicaset="{{ .Values.name }}-{{ $hash }}"})
-              * (sum(kube_pod_container_status_restarts_total{namespace={{ .Release.Namespace | quote }},pod=~"{{ .Values.name }}-{{ $hash }}-.*"}) < bool 2)
+              * ((sum(kube_pod_container_status_restarts_total{namespace={{ .Release.Namespace | quote }},pod=~"{{ .Values.name }}-{{ $hash }}-.*"}) or vector(0)) < bool 2)
+    # A version that hangs reports nothing either, because only finished requests
+    # are counted. 0 if the requests below were sent and none was finished.
+    - name: answering
+      initialDelay: {{ .Values.release.startSeconds }}s
+      interval: 15s
+      failureLimit: 1
+      consecutiveErrorLimit: 100000
+      successCondition: result[0] >= 1
+      provider:
+        prometheus:
+          address: {{ $prometheus }}
+          query: |
+            0 * (sum(rate(http_requests_total{ {{- $new }}}[1m])) > 0) + 1
+              or 0 * (sum(
+                kube_job_status_succeeded{namespace={{ .Release.Namespace | quote }}}
+                  * on (job_name) group_left () kube_job_owner{namespace={{ .Release.Namespace | quote }},owner_name=~"{{ .Values.name }}-{{ $hash }}-.*"}
+              ) > 0)
+              or vector(1)
     # Looks up the old version for the message in Discord.
     - name: old-version
       count: 1

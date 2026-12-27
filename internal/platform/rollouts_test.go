@@ -73,7 +73,15 @@ func TestMessage(t *testing.T) {
 		{"failures", "[" + checked("Failed", "1", "", measured{"slowness", "Successful", "[0.2]"}, measured{"failures", "Failed", "[0.4081632653061224]"}) + "," + old + "]",
 			first + "41% of requests failed while it had 10% of the traffic. The limit is 5%."},
 		{"slowness", "[" + old + "," + checked("Failed", "3", "", measured{"slowness", "Failed", "[0.812]"}, measured{"failures", "Successful", "[0]"}) + "]",
-			first + "The slowest 5% of requests took 0.81 seconds or more while it had 50% of the traffic. The limit is 0.5 seconds."},
+			first + "More than 5% of requests took longer than 0.5 seconds while it had 50% of the traffic."},
+		{"one page", "[" + checked("Failed", "3", "", measured{"page", "Failed", "[1]"}, measured{"failures", "Successful", "[0.04]"}, measured{"slowness", "Successful", "[0]"}) + "," + old + "]",
+			first + "100% of the requests to one page failed while it had 50% of the traffic. The limit is 5%."},
+		{"every page", "[" + checked("Failed", "1", "", measured{"failures", "Failed", "[0.4]"}, measured{"page", "Failed", "[0.6]"}) + "," + old + "]",
+			first + "40% of requests failed while it had 10% of the traffic. The limit is 5%."},
+		{"hangs", "[" + checked("Failed", "", "", measured{"old-version", "Successful", `"a1b2c3d4e5f6"`}, measured{"answering", "Failed", "[0]"}) + "]",
+			first + "It reported no finished request for a minute."},
+		{"only settings", "[" + checked("Failed", "", "", measured{"old-version", "Successful", `"e4f5a6b7c8d9"`}, measured{"running", "Failed", "[0]"}) + "]",
+			"demo-shop: the new settings were undone. e4f5a6b keeps running with the old ones.\nIt did not start, or it stopped. launchpad status demo-shop says more."},
 		{"running", "[" + checked("Failed", "", "", measured{"old-version", "Successful", `"a1b2c3d4e5f6"`}, measured{"running", "Failed", "[0]"}) + "]",
 			first + "It did not start, or it stopped. launchpad status demo-shop says more."},
 		{"the old version is unknown", "[" + checked("Failed", "", "", measured{"running", "Failed", "[0]"}) + "]",
@@ -114,5 +122,24 @@ func TestMessage(t *testing.T) {
 		// Otherwise the next release is blamed for the last one.
 		!strings.Contains(on, "int(rollout.status.observedGeneration) == int(rollout.metadata.generation)") {
 		t.Errorf("sends when %v", n.Triggers)
+	}
+}
+
+func TestPromote(t *testing.T) {
+	f := inCluster(nil)
+	if err := (Platform{Run: f}).Promote(context.Background(), "shop", "abc12"); err != nil {
+		t.Fatal(err)
+	}
+	note, _ := find(f, "annotate replicaset shop-abc12 -n services launchpad-returned-to=true")
+	skip, c := find(f, "patch rollout shop -n services --subresource=status")
+	if note < 0 || skip < note || !strings.Contains(line(c), `{"status":{"promoteFull":true}}`) {
+		t.Errorf("note was call %d, promotion was call %d: %s", note, skip, line(c))
+	}
+	f = inCluster(map[string]string{"annotate replicaset": "error: connection refused"})
+	if err := (Platform{Run: f}).Promote(context.Background(), "shop", "abc12"); err == nil {
+		t.Error("expected an error")
+	}
+	if i, _ := find(f, "patch rollout"); i >= 0 {
+		t.Error("skipped the checks without a note, so the version would look untested later")
 	}
 }

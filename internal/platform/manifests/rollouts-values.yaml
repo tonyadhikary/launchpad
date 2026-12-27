@@ -49,7 +49,11 @@ notifications:
                   {{- if eq .name "failures" }}
                     {{- $why = printf "%.0f%% of requests failed while it had %s of the traffic. The limit is %.3g%%." ($value | float64 | mulf 100) $share (index $limits "launchpad-max-failures" | float64 | mulf 100) }}
                   {{- else if eq .name "slowness" }}
-                    {{- $why = printf "The slowest 5%% of requests took %.2g seconds or more while it had %s of the traffic. The limit is %s seconds." ($value | float64) $share (index $limits "launchpad-max-seconds") }}
+                    {{- $why = printf "More than 5%% of requests took longer than %s seconds while it had %s of the traffic." (index $limits "launchpad-max-seconds") $share }}
+                  {{- else if and (eq .name "page") (not $why) }}
+                    {{- $why = printf "%.0f%% of the requests to one page failed while it had %s of the traffic. The limit is %.3g%%." ($value | float64 | mulf 100) $share (index $limits "launchpad-max-failures" | float64 | mulf 100) }}
+                  {{- else if eq .name "answering" }}
+                    {{- $why = "It reported no finished request for a minute." }}
                   {{- else if eq .name "running" }}
                     {{- $why = printf "It did not start, or it stopped. launchpad status %s says more." $name }}
                   {{- end }}
@@ -57,6 +61,10 @@ notifications:
               {{- end }}
             {{- end }}
             {{- $text := printf "%s: release %s was undone." $name (trunc 7 $new) }}
-            {{- if $old }}{{ $text = printf "%s %s keeps running." $text (trunc 7 $old) }}{{ end }}
+            {{- if eq $old $new }}
+              {{- $text = printf "%s: the new settings were undone. %s keeps running with the old ones." $name (trunc 7 $old) }}
+            {{- else if $old }}
+              {{- $text = printf "%s %s keeps running." $text (trunc 7 $old) }}
+            {{- end }}
             {{- $text = printf "%s\n%s" $text ($why | default .rollout.status.message) }}
             [{{ dict "labels" (dict "alertname" "ReleaseUndone" "service" $name "release" .rollout.status.currentPodHash) "annotations" (dict "summary" $text) | toJson }}]

@@ -18,6 +18,8 @@ var servicesList string
 
 var validOwner = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
 
+var chartTag = regexp.MustCompile(`targetRevision: (v[0-9.]+)`)
+
 // CheckRepositories makes sure that Argo CD, which has no GitHub sign-in, can
 // read the chart and the list of services.
 func (p Platform) CheckRepositories(ctx context.Context) error {
@@ -30,6 +32,13 @@ func (p Platform) CheckRepositories(ctx context.Context) error {
 		if visibility := strings.TrimSpace(out); visibility != "public" {
 			return fmt.Errorf("%s is %s on GitHub, but it must be public, see \"Run it\" in the README", repo, visibility)
 		}
+	}
+	// GitHub's website updates a fork without its tags.
+	tag := chartTag.FindStringSubmatch(servicesList)[1]
+	repo := p.Owner + "/launchpad"
+	if _, err := p.Run.Run(ctx, run.Cmd{Name: "gh", Args: []string{"api", "repos/" + repo + "/git/ref/tags/" + tag}}); err != nil {
+		return fmt.Errorf("cannot find the tag %s in %s. If your fork lacks it, run this in your copy of launchpad:\n"+
+			"git fetch https://github.com/tonyadhikary/launchpad.git tag %s\ngit push origin %s\n(%w)", tag, repo, tag, tag, err)
 	}
 	return nil
 }

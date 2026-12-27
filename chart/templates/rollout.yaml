@@ -14,9 +14,8 @@ metadata:
     notifications.argoproj.io/subscribe.on-undone.alertmanager: ""
 spec:
   replicas: {{ .Values.replicas }}
-  # Going back to a recent version skips the steps, because it has passed them.
-  rollbackWindow:
-    revisions: 3
+  # Without rollbackWindow: it would skip the checks for any older version, also
+  # for one that was undone. launchpad rollback skips them where that is safe.
   # Only a report. The check "running" undoes a release that does not start:
   # after a rejected release, progressDeadlineAbort can wait forever.
   progressDeadlineSeconds: 600
@@ -65,6 +64,9 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: {{ .Values.name }}
+      annotations:
+        # Other limits start a release, so that an undone version gets a new chance.
+        launchpad-limits: "{{ .Values.release.maxFailures }} {{ .Values.release.maxSeconds }}"
     spec:
       automountServiceAccountToken: false
       imagePullSecrets:

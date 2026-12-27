@@ -147,6 +147,8 @@ build per service runs at a time, so an older build cannot overwrite a newer ver
 - Each of the first two steps lasts one minute, with a check every 15 seconds. My call.
 - A check fails if more than 5% of requests fail, or if the slowest 5% take longer than 500 ms. My call. A service
   can change these limits.
+- The same limit counts for each page with three or more failures in a minute. A version also fails if it is not ready
+  within a minute, restarts more than once, or finishes no request for a minute.
 - Two failed checks stop the release and return all traffic to the old version.
 - A quiet service would give nothing to judge. During a rollout, a small job therefore sends steady read-only
   requests to the new version, using paths listed in the service's settings.
@@ -163,7 +165,9 @@ payments-api   running a1b2c3d   healthy
 ```
 
 A new merge replaces the rejected version. `launchpad rollback` has two cases: after a rejected release it sets Git to the
-version already running, and otherwise it goes back to the last version that completed a rollout. If there is no earlier
+version already running, and otherwise it goes back to the last version that completed a rollout. That skips the
+checks only if the version passed them with the same settings. After rejected settings it refuses, because it changes
+only the version. If there is no earlier
 version, it says so and changes nothing.
 
 Discord gets one message per rollback: the service, both versions, the check that failed, its value and its limit.

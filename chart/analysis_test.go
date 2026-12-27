@@ -35,6 +35,8 @@ func TestChecks(t *testing.T) {
 	}{
 		{"demo-shop", "failures", "result[0] <= 0.05", "15s", 4.0},
 		{"demo-shop", "slowness", "result[0] <= 0.5", "15s", 4.0},
+		{"demo-shop", "page", "result[0] <= 0.05", "15s", 4.0},
+		{"demo-shop-running", "answering", "result[0] >= 1", "60s", nil},
 		{"demo-shop-running", "running", "result[0] >= 1", "60s", nil}, // until the release ends
 	} {
 		c := check(t, all, tc.template, tc.name)
@@ -57,9 +59,10 @@ func TestChecks(t *testing.T) {
 }
 
 func TestLimitsComeFromSettings(t *testing.T) {
-	all := render(t, "--set-json", "release.maxFailures=0.2", "release.maxSeconds=2", "release.startSeconds=90")
+	all := render(t, "--set-json", "release.maxFailures=0.2", "release.maxSeconds=2.5", "release.startSeconds=90")
 	want(t, "result[0] <= 0.2", at(t, check(t, all, "demo-shop", "failures"), "successCondition"))
-	want(t, "result[0] <= 2", at(t, check(t, all, "demo-shop", "slowness"), "successCondition"))
+	want(t, "result[0] <= 0.2", at(t, check(t, all, "demo-shop", "page"), "successCondition"))
+	want(t, "result[0] <= 2.5", at(t, check(t, all, "demo-shop", "slowness"), "successCondition"))
 	want(t, "90s", at(t, check(t, all, "demo-shop-running", "running"), "initialDelay"))
 }
 
@@ -156,12 +159,62 @@ tests:
       - {series: 'kube_pod_container_status_restarts_total{namespace="services",pod="demo-shop-new-abcde"}', values: "2x20"}
     promql_expr_test:
       - {expr: "running", eval_time: 1m, exp_samples: [{labels: running, value: 0}]}
+  - name: the cluster has no room for it, so no program ever started
+    interval: 5s
+    input_series:
+      - {series: 'kube_replicaset_status_ready_replicas{namespace="services",replicaset="demo-shop-new"}', values: "0x20"}
+    promql_expr_test:
+      - {expr: "running", eval_time: 1m, exp_samples: [{labels: running, value: 0}]}
+  - name: one page fails for the few who open it, among many good answers
+    interval: 5s
+    input_series:
+      - {series: 'http_requests_total{service="demo-shop",rollouts_pod_template_hash="new",path="/",status="200"}', values: "0+17x30"}
+      - {series: 'http_requests_total{service="demo-shop",rollouts_pod_template_hash="new",path="/pay",status="500"}', values: "0+0.8x30"}
+    promql_expr_test:
+      - {expr: "page", eval_time: 2m, exp_samples: [{labels: page, value: 1}]}
+  - name: one failure on a page is chance
+    interval: 5s
+    input_series:
+      - {series: 'http_requests_total{service="demo-shop",rollouts_pod_template_hash="new",path="/",status="200"}', values: "0+17x30"}
+      - {series: 'http_requests_total{service="demo-shop",rollouts_pod_template_hash="new",path="/pay",status="500"}', values: "0x15 1x15"}
+    promql_expr_test:
+      - {expr: "page", eval_time: 95s, exp_samples: [{labels: page, value: 0}]}
+  - name: no page was asked for
+    interval: 5s
+    promql_expr_test:
+      - {expr: "page", eval_time: 1m, exp_samples: []}
+      - {expr: "answering", eval_time: 1m, exp_samples: [{labels: answering, value: 1}]}
+  - name: it was asked for a minute, and finished nothing
+    interval: 5s
+    input_series:
+      - {series: 'kube_job_owner{namespace="services",job_name="x.traffic.1",owner_name="demo-shop-new-2",pod="a"}', values: "1x20"}
+      - {series: 'kube_job_status_succeeded{namespace="services",job_name="x.traffic.1",pod="a"}', values: "1x20"}
+    promql_expr_test:
+      - {expr: "answering", eval_time: 1m, exp_samples: [{labels: answering, value: 0}]}
+  - name: it answered at first, and then stopped
+    interval: 5s
+    input_series:
+      - {series: 'http_requests_total{service="demo-shop",rollouts_pod_template_hash="new",status="200"}', values: "0+6x10 60x30"}
+      - {series: 'kube_job_owner{namespace="services",job_name="x.traffic.1",owner_name="demo-shop-new-2",pod="a"}', values: "1x40"}
+      - {series: 'kube_job_status_succeeded{namespace="services",job_name="x.traffic.1",pod="a"}', values: "1x40"}
+    promql_expr_test:
+      - {expr: "answering", eval_time: 1m, exp_samples: [{labels: answering, value: 1}]}
+      - {expr: "answering", eval_time: 2m, exp_samples: [{labels: answering, value: 0}]}
+  - name: the requests of the checks have not been sent yet, or were another version's
+    interval: 5s
+    input_series:
+      - {series: 'kube_job_owner{namespace="services",job_name="x.traffic.1",owner_name="demo-shop-new-2",pod="a"}', values: "1x20"}
+      - {series: 'kube_job_status_succeeded{namespace="services",job_name="x.traffic.1",pod="a"}', values: "0x20"}
+      - {series: 'kube_job_owner{namespace="services",job_name="y.traffic.1",owner_name="demo-shop-old-1",pod="a"}', values: "1x20"}
+      - {series: 'kube_job_status_succeeded{namespace="services",job_name="y.traffic.1",pod="a"}', values: "1x20"}
+    promql_expr_test:
+      - {expr: "answering", eval_time: 1m, exp_samples: [{labels: answering, value: 1}]}
 `
 
 func TestQueries(t *testing.T) {
 	all := render(t)
 	var rules []any
-	for name, template := range map[string]string{"failures": "demo-shop", "slowness": "demo-shop", "running": "demo-shop-running"} {
+	for name, template := range map[string]string{"failures": "demo-shop", "slowness": "demo-shop", "running": "demo-shop-running", "page": "demo-shop", "answering": "demo-shop-running"} {
 		rules = append(rules, manifest{"record": name, "expr": strings.ReplaceAll(query(t, all, template, name), "{{args.hash}}", "new")})
 	}
 	promtool(t, manifest{"groups": []any{manifest{"name": "checks", "rules": rules}}}, queryTests)

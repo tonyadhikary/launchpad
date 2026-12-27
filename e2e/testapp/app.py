@@ -31,6 +31,8 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/metrics":
             self.answer(200, metrics())
         else:
+            if FAULT == "hangs":
+                time.sleep(3600)
             time.sleep(0.8 if FAULT == "slow" else 0.01)
             status = 500 if FAULT == "errors" and next(number) % 5 < 2 else 200
             with lock:

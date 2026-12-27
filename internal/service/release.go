@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tonyadhikary/launchpad/internal/cluster"
+	"github.com/tonyadhikary/launchpad/internal/platform"
 	"github.com/tonyadhikary/launchpad/internal/run"
 )
 
@@ -23,6 +24,7 @@ type release struct {
 	reason         string // why it was rejected, as in Discord
 	measured       bool   // the reason comes from a measurement, so nothing says it better
 	done           bool
+	proven         bool // exactly this, with its settings, worked before
 
 	// passed holds the versions with checks in the cluster, and whether they
 	// passed all of them.
@@ -41,6 +43,7 @@ type rolloutItem struct {
 	Metadata struct {
 		Name                string
 		Generation          int64
+		CreationTimestamp   time.Time
 		Labels, Annotations map[string]string
 	}
 	Spec struct {
@@ -96,12 +99,16 @@ func (m Manager) releases(ctx context.Context) (map[string]*release, error) {
 
 	type key struct{ service, hash string }
 	versions := map[key]string{}
+	created := map[key]time.Time{}
+	returned := map[key]bool{} // got all traffic from launchpad rollback
 	runs := map[string][]rolloutItem{}
 	for _, item := range list.Items {
 		service := item.Metadata.Labels["app.kubernetes.io/name"]
 		switch item.Kind {
 		case "ReplicaSet":
-			versions[key{service, item.Metadata.Labels[hashLabel]}] = item.version()
+			k := key{service, item.Metadata.Labels[hashLabel]}
+			versions[k], created[k] = item.version(), item.Metadata.CreationTimestamp
+			returned[k] = item.Metadata.Annotations[platform.ReturnedNote] == "true"
 		case "AnalysisRun":
 			runs[service] = append(runs[service], item)
 		}
@@ -119,6 +126,11 @@ func (m Manager) releases(ctx context.Context) (map[string]*release, error) {
 				r.passed[v] = r.passed[v] || a.passedLastStep()
 			}
 		}
+		for k, yes := range returned {
+			if yes && k.service == name {
+				r.passed[versions[k]] = true
+			}
+		}
 		if r.stable != "" {
 			r.passed[r.stable] = true
 		}
@@ -134,13 +146,22 @@ func (m Manager) releases(ctx context.Context) (map[string]*release, error) {
 		r.share = status.Canary.Weights.Canary.Weight
 		r.rejected = status.Abort
 		r.reason = status.Message
+		newest, passed, judged := key{name, r.hash}, false, false
 		for _, a := range runs[name] {
+			if a.Metadata.Labels[hashLabel] != r.hash {
+				continue
+			}
+			passed = passed || a.passedLastStep()
 			const revision = "rollout.argoproj.io/revision"
-			if a.Metadata.Labels[hashLabel] != r.hash || a.Metadata.Annotations[revision] != item.Metadata.Annotations[revision] {
+			if a.Metadata.Annotations[revision] != item.Metadata.Annotations[revision] {
+				judged = true
 				continue
 			}
 			r.judge(a, item.Metadata.Annotations)
 		}
+		// Without earlier checks it is the first version, or from before there were any.
+		older := created[newest].Before(created[key{name, status.StableRS}])
+		r.proven = passed || returned[newest] || older && !judged
 	}
 	return all, nil
 }
@@ -175,7 +196,17 @@ func (r *release) judge(a rolloutItem, limits map[string]string) {
 			r.reason = fmt.Sprintf("%.0f%% of requests failed while it had %s of the traffic. The limit is %.3g%%", value*100, share, limit*100)
 		case "slowness":
 			r.measured = true
-			r.reason = fmt.Sprintf("the slowest 5%% of requests took %.2g seconds or more while it had %s of the traffic. The limit is %s seconds", value, share, limits["launchpad-max-seconds"])
+			r.reason = fmt.Sprintf("more than 5%% of requests took longer than %s seconds while it had %s of the traffic", limits["launchpad-max-seconds"], share)
+		case "page":
+			if r.measured {
+				continue // the other checks say more
+			}
+			r.measured = true
+			limit, _ := strconv.ParseFloat(limits["launchpad-max-failures"], 64)
+			r.reason = fmt.Sprintf("%.0f%% of the requests to one page failed while it had %s of the traffic. The limit is %.3g%%", value*100, share, limit*100)
+		case "answering":
+			r.measured = true
+			r.reason = "it reported no finished request for a minute"
 		case "running":
 			r.reason = "it did not start, or it stopped"
 		}

@@ -14,9 +14,22 @@ type fakeRelease struct {
 	abort, stale   bool
 	message        string
 	runs           []string
+	returned       map[string]bool
 }
 
 func version(v string) string { return strings.TrimSuffix(v, "+") }
+
+// created makes A older than B, and settings newer than what they change.
+func created(v string) string {
+	if v == "" {
+		return "2026-12-27T10:00:00Z"
+	}
+	minute := int(v[0]) % 32
+	if strings.HasSuffix(v, "+") {
+		minute += 30
+	}
+	return fmt.Sprintf("2026-12-27T10:%02d:00Z", minute)
+}
 
 // checks is a run of checks for a version. Step 1 follows 10%, step 3 follows
 // 50%, and "" runs beside the steps.
@@ -41,9 +54,10 @@ func (r fakeRelease) items(service string) []string {
 		"spec":{%s},"status":{"observedGeneration":"7","abort":%v,"message":%q,"currentPodHash":"h-%s","stableRS":"h-%s","canary":{"weights":{"canary":{"weight":%d}}}}}`,
 		service, generation, image(r.newest), r.abort, r.message, r.newest, r.stable, r.share)}
 	seen := map[string]bool{}
-	for _, v := range append([]string{r.stable, r.newest}, "A", "B", "C") {
+	for _, v := range append([]string{r.stable, r.newest}, "A", "B", "B+", "C") {
 		if !seen[v] {
-			items = append(items, fmt.Sprintf(`{"kind":"ReplicaSet","metadata":{"labels":{"app.kubernetes.io/name":%q,"rollouts-pod-template-hash":"h-%s"}},"spec":{%s},"status":{"observedGeneration":3}}`, service, v, image(v)))
+			items = append(items, fmt.Sprintf(`{"kind":"ReplicaSet","metadata":{"labels":{"app.kubernetes.io/name":%q,"rollouts-pod-template-hash":"h-%s"},"annotations":{"launchpad-returned-to":"%v"},"creationTimestamp":%q},"spec":{%s},"status":{"observedGeneration":3}}`,
+				service, v, r.returned[v], created(v), image(v)))
 		}
 		seen[v] = true
 	}
@@ -86,7 +100,12 @@ func TestStatusRejected(t *testing.T) {
 		"failures": {run: checks("d2", "1", "Failed", "", result("slowness", "Successful", "[0.2]"), result("failures", "Failed", "[0.4081632653061224]")),
 			want: "41% of requests failed while it had 10% of the traffic. The limit is 5%"},
 		"slowness": {run: checks("d2", "3", "Failed", "", result("slowness", "Failed", "[0.812]"), result("failures", "Successful", "[0]")),
-			want: "the slowest 5% of requests took 0.81 seconds or more while it had 50% of the traffic. The limit is 0.5 seconds"},
+			want: "more than 5% of requests took longer than 0.5 seconds while it had 50% of the traffic"},
+		"one page": {run: checks("d2", "3", "Failed", "", result("page", "Failed", "[1]"), result("failures", "Successful", "[0.04]")),
+			want: "100% of the requests to one page failed while it had 50% of the traffic. The limit is 5%"},
+		"every page": {run: checks("d2", "1", "Failed", "", result("failures", "Failed", "[0.4]"), result("page", "Failed", "[0.6]")),
+			want: "40% of requests failed while it had 10% of the traffic. The limit is 5%"},
+		"hangs": {run: checks("d2", "", "Failed", "", result("answering", "Failed", "[0]")), want: "it reported no finished request for a minute"},
 		"failures, then a crash": {run: checks("d2", "1", "Failed", "", result("failures", "Failed", "[0.4]")), copy: crashing,
 			want: "40% of requests failed while it had 10% of the traffic. The limit is 5%"},
 		"running":           {run: checks("d2", "", "Failed", "", result("traffic", "Failed", ""), result("running", "Failed", "[0]")), want: "it did not start, or it stopped"},
@@ -134,7 +153,7 @@ func TestStatusReleasing(t *testing.T) {
 		{0, checks("d2", "", "Running", ""), crashing, "it keeps crashing after it starts"},
 		{10, checks("d2", "1", "Running", ""), readyCopy, "10% of the traffic"},
 		{10, missing(1), readyCopy, "10% of the traffic"},
-		{10, missing(2), readyCopy, "waiting at 10%, because Prometheus gives no measurements"},
+		{10, missing(2), readyCopy, "waiting at 10%, because there are no measurements yet"},
 		{50, checks("d2", "3", "Running", ""), readyCopy, "50% of the traffic"},
 		{50, checks("d2", "3", "Running", ""), crashing, "it keeps crashing after it starts"},
 	} {

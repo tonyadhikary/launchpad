@@ -45,6 +45,9 @@ type world struct {
 	runs    []string          // the checks of earlier releases
 	pod     []string          // the pods of demo-shop, instead of those that follow from apps
 
+	returned map[string]bool // versions that rollback returned to without checks
+	promoted []string        // the same, in order
+
 	rolloutsErr error // Argo Rollouts cannot be asked
 
 	calls   []string
@@ -67,6 +70,8 @@ func newWorld(t *testing.T) *world {
 		},
 		apps:   map[string]string{"demo-shop": "d1"},
 		broken: map[string]string{},
+
+		returned: map[string]bool{},
 	}
 }
 
@@ -359,6 +364,15 @@ func (w *world) kubectl(line string) (string, error) {
 			return "", w.rolloutsErr
 		}
 		return w.rollouts(), nil
+	case strings.Contains(line, "annotate replicaset "):
+		w.returned[strings.TrimPrefix(after("replicaset"), "demo-shop-h-")] = true
+		return "", nil
+	case strings.Contains(line, "patch rollout "):
+		if w.custom != nil {
+			w.promoted = append(w.promoted, w.custom.newest)
+			w.custom = &fakeRelease{stable: w.custom.newest, newest: w.custom.newest}
+		}
+		return "", nil
 	case strings.Contains(line, "get pods"):
 		return w.pods(), nil
 	}
@@ -382,6 +396,7 @@ func (w *world) rollouts() string {
 		if w.custom != nil {
 			r = *w.custom
 		}
+		r.returned = w.returned
 		items = append(items, r.items(name)...)
 	}
 	return `{"items":[` + strings.Join(items, ",") + `]}`

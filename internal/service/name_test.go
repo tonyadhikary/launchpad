@@ -15,6 +15,7 @@ func TestCheckName(t *testing.T) {
 	for name, why := range map[string]string{
 		"ab": "3 to 40", strings.Repeat("a", 41): "3 to 40", "": "3 to 40",
 		"Payments": "lowercase", "-a1": "start with a letter", "a1-": "end with", "1ab": "start with a letter", "a_b": "lowercase",
+		"shop-canary": "end with -canary", "shop-running": "end with -running",
 		"grafana": "taken", "argocd": "taken", "monitoring": "taken", "launchpad": "taken", "launchpad-state": "taken",
 	} {
 		if err := CheckName(name); err == nil || !strings.Contains(err.Error(), why) {

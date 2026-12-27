@@ -97,7 +97,7 @@ func startTestCluster(t *testing.T) {
 	first := image + ":good-1"
 	do(t, "", "docker", "build", "-q", "-t", first, "testapp")
 	images := []string{first}
-	for _, v := range []string{"good-2", "good-3", "errors-1", "slow-1", "crash-1", "crash-2"} {
+	for _, v := range []string{"good-2", "good-3", "errors-1", "slow-1", "crash-1", "crash-2", "hangs-1"} {
 		do(t, "", "docker", "tag", first, image+":"+v)
 		images = append(images, image+":"+v)
 	}
@@ -145,10 +145,10 @@ func installTools(t *testing.T) {
 }
 
 // deploy does what Argo CD does with the chart.
-func deploy(t *testing.T, name, version string) {
+func deploy(t *testing.T, name, version string, settings ...string) {
 	t.Helper()
 	chart := do(t, "", "helm", "template", name, "../chart", "--namespace", "services",
-		"--set-string", "name="+name+",image.repository="+image+",image.tag="+version, "--set", "replicas=1")
+		"--set-string", "name="+name+",image.repository="+image+",image.tag="+version, "--set", strings.Join(append([]string{"replicas=1"}, settings...), ","))
 	do(t, chart, "kubectl", "--context", "k3d-"+testCluster, "apply", "-n", "services", "-f", "-")
 }
 
@@ -219,7 +219,7 @@ func TestReleases(t *testing.T) {
 	startTestCluster(t)
 	installTools(t)
 
-	names := []string{"healthy", "failing", "slow", "crashing", "unmeasured"}
+	names := []string{"healthy", "failing", "slow", "crashing", "hanging", "large", "unmeasured"}
 	for _, name := range names {
 		deploy(t, name, "good-1")
 	}
@@ -227,22 +227,62 @@ func TestReleases(t *testing.T) {
 		completes(t, name, 3*time.Minute)
 	}
 
+	// Prometheus needs about a minute to notice new services. Real ones run much
+	// longer than that before their next release.
+	eventually(t, 4*time.Minute, "all are measured", func() (bool, string) {
+		out := kubectl(t, "get", "--raw", "/api/v1/namespaces/monitoring/services/monitoring-kube-prometheus-prometheus:9090/proxy/api/v1/query?query=app_info")
+		for _, name := range names {
+			if !strings.Contains(out, `"service":"`+name+`"`) {
+				return false, name + " is missing"
+			}
+		}
+		return true, ""
+	})
+
 	// Nobody visits these services, so this also tries the requests that the checks send.
 	t.Run("measured", func(t *testing.T) {
 		t.Run("healthy", func(t *testing.T) {
 			t.Parallel()
 			deploy(t, "healthy", "good-2")
 			completes(t, "healthy", 5*time.Minute)
+
+			// Going back to a version that passed is quick, because launchpad rollback asks for it.
+			deploy(t, "healthy", "good-1")
+			eventually(t, time.Minute, "the return begins", func() (bool, string) {
+				r := look(t, "healthy")
+				return r.seen() && r.Status.CurrentPodHash != r.Status.StableRS, fmt.Sprintf("%+v", r)
+			})
+			p := platform.Platform{Run: elsewhere{}}
+			if err := p.Promote(context.Background(), "healthy", look(t, "healthy").Status.CurrentPodHash); err != nil {
+				t.Fatal(err)
+			}
+			completes(t, "healthy", time.Minute)
 		})
 		t.Run("failing", func(t *testing.T) {
 			t.Parallel()
+			deploy(t, "failing", "errors-1")
+			undone(t, "failing", "errors-1", "of requests failed while it had 10% of the traffic. The limit is 5%.")
+
+			// Someone sets the undone version again, after a good one. It is checked again.
+			deploy(t, "failing", "good-2")
+			completes(t, "failing", 5*time.Minute)
 			deploy(t, "failing", "errors-1")
 			undone(t, "failing", "errors-1", "of requests failed while it had 10% of the traffic. The limit is 5%.")
 		})
 		t.Run("slow", func(t *testing.T) {
 			t.Parallel()
 			deploy(t, "slow", "slow-1")
-			undone(t, "slow", "slow-1", "seconds or more while it had 10% of the traffic. The limit is 0.5 seconds.")
+			undone(t, "slow", "slow-1", "More than 5% of requests took longer than 0.5 seconds while it had 10% of the traffic.")
+		})
+		t.Run("hanging", func(t *testing.T) {
+			t.Parallel()
+			deploy(t, "hanging", "hangs-1")
+			undone(t, "hanging", "hangs-1", "It reported no finished request for a minute.")
+		})
+		t.Run("without room in the cluster", func(t *testing.T) {
+			t.Parallel()
+			deploy(t, "large", "good-2", "resources.requests.memory=900Gi,resources.limits.memory=900Gi")
+			undone(t, "large", "good-2", "It did not start, or it stopped.")
 		})
 		t.Run("crashing twice in a row, then healthy", func(t *testing.T) {
 			t.Parallel()

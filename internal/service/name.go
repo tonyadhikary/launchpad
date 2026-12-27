@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 )
 
 // namePattern is also in chart/values.schema.json.
@@ -30,6 +31,11 @@ func CheckName(name string) error {
 		why = "it must start with a letter"
 	case !validName.MatchString(name):
 		why = "it must end with a letter or a digit"
+	// The chart adds these to the name of a service.
+	case strings.HasSuffix(name, "-canary"):
+		why = "it must not end with -canary, which Launchpad adds to names itself"
+	case strings.HasSuffix(name, "-running"):
+		why = "it must not end with -running, which Launchpad adds to names itself"
 	case slices.Contains(reserved, name):
 		why = "it is taken by Launchpad itself"
 	default:

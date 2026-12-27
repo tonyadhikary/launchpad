@@ -60,17 +60,19 @@ flowchart TB
 ## What happens to a bad release
 
 A new version starts beside the old one. It gets 10% of the traffic for a minute, then 50% for a minute, then all of
-it. Every 15 seconds three things are checked, and the second failure of a check sends all traffic back to the old
+it. Every 15 seconds these things are checked, and the second failure of a check sends all traffic back to the old
 version:
 
 | Check | Limit |
 |---|---|
-| Failed requests | 5% |
+| Failed requests, of all pages together | 5% |
+| Failed requests of a single page, if there are three or more in a minute | 5% |
 | Time in which 95% of the requests are answered | 0.5 seconds |
+| It answers at all | No finished request for a minute |
 | It starts within a minute and keeps running | Not ready, or restarted more than once |
 
-A service can choose its own limits in `deploy/values.yaml`. The checks also send a few requests themselves, so a
-service that nobody is using at the moment is judged too.
+A service can choose its own limits in `deploy/values.yaml`. A new limit also gives an undone version another chance.
+The checks also send a few requests themselves, so a service that nobody is using at the moment is judged too.
 
 Discord gets one message:
 
@@ -88,13 +90,16 @@ demo-shop   running 5fe9741   healthy
 
 **What it does not do:**
 
-- **Git still names the undone version** until the next merge or `launchpad rollback NAME`.
-- **It sees only what is requested.** A fault on a page that nobody opens during those two minutes goes through. The
-  checks open `/`, and `probePaths` in `deploy/values.yaml` adds more pages.
+- **Git still names the undone version** until the next merge or `launchpad rollback NAME`. If only settings were
+  undone, `rollback` refuses, because it changes only the version. Undo the last change of `deploy/values.yaml`.
+- **It sees only what is requested.** A fault on a page that hardly anybody opens during those two minutes goes
+  through. The checks open `/`, and `probePaths` in `deploy/values.yaml` adds more pages.
+- **It does not compare with the old version.** A page that was already broken before keeps every release back that
+  does not repair it.
 - **Without measurements it waits.** If Prometheus stops, the new version keeps its 10% or 50% until Prometheus is
   back or someone runs `rollback`.
 - **Some visitors notice.** Requests that reach the new version can fail until it is undone.
-- **It needs memory for one more copy** of the service during a release.
+- **It needs memory for twice the copies** of the service at the end of a release.
 
 ## Run it
 
@@ -211,6 +216,9 @@ with, so it goes live without the steps.
 - **Undoing does not touch Git.** Traffic returns to the old copies, which are still running, so it takes no build and
   no internet connection. The price is that Git names a version that does not run until someone decides what is next.
 - **Two failed checks, not one.** One failed check may be chance. The price is 15 seconds more of a bad version.
+- **Only `rollback` may skip the checks**, and only for a version that passed them with the same settings, so that it is
+  quick. Argo Rollouts can do that by itself, but its rule looks only at the age of a version. It would let an undone
+  one through.
 - **`rollback` knows which versions passed their checks** only while the cluster remembers them, which is the last 20
   successful and 20 failed checks. An older version may be one that never worked. Running it again goes back further.
 - **The job that runs a service's code cannot publish images.** Only the job after it can.
@@ -231,8 +239,8 @@ With the cluster running, this checks the real thing:
 go test -tags e2e ./e2e
 ```
 
-This creates a second cluster for about 12 minutes and releases good, failing, slow and crashing versions in it, also
-without measurements. It needs about 3 GB of memory more:
+This creates a second cluster for about 12 minutes and releases good, failing, slow, hanging and crashing versions in it,
+also without measurements. It needs about 3 GB of memory more:
 
 ```powershell
 go test -tags e2e -timeout 25m -run TestReleases ./e2e -releases
